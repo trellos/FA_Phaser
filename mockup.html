@@ -1,0 +1,511 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Mockup — Hello World Phaser</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap" rel="stylesheet">
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+      background: #111;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 20px;
+      font-family: 'Press Start 2P', monospace;
+      gap: 16px;
+    }
+    .label { color: #888; font-size: 10px; letter-spacing: 2px; text-transform: uppercase; }
+    canvas { border: 1px solid #333; display: block; }
+    .switcher { display: flex; gap: 12px; margin-top: 4px; }
+    button {
+      font-family: 'Press Start 2P', monospace; font-size: 9px;
+      background: #1a1a2e; color: #f0c040; border: 2px solid #f0c040;
+      padding: 8px 16px; cursor: pointer; letter-spacing: 1px;
+    }
+    button.active { background: #f0c040; color: #0a0015; }
+    button:hover { background: #f0a000; color: #0a0015; border-color: #f0a000; }
+  </style>
+</head>
+<body>
+  <div class="label">Scene Mockups — Click to switch</div>
+  <div class="switcher">
+    <button id="btn-menu" class="active" onclick="setScene('menu')">Main Menu</button>
+    <button id="btn-game" onclick="setScene('game')">Game Scene</button>
+  </div>
+  <canvas id="c" width="800" height="450"></canvas>
+
+<script>
+// ── Palette — sunny summer day ────────────────────────────────────────────────
+const P = {
+  skyTop:    '#1464b4',   // deep summer blue
+  skyBot:    '#90d8f8',   // hazy pale blue at horizon
+  farMtn:    '#7a9e78',   // sage green mountains, distant haze
+  midMtn:    '#4a7a40',   // richer green mid hills
+  cloudFill: 'rgba(255,252,240,',  // warm white clouds
+  hillFill:  '#2e7d22',   // bright summer green
+  treeFill:  '#1a5010',   // dark pine green
+  riverFill: '#1e9ad6',   // bright sun-reflecting blue
+  riverHi:   'rgba(160,225,255,',  // glinting highlights
+  riverFoam: 'rgba(255,255,255,',
+  roadFill:  '#a07840',   // warm dusty dirt road
+  roadLine:  '#c09050',
+  sunColor:  '#ffe040',
+  sunGlow:   '#ffb820',
+  textAmber: '#f0c040',
+  textGlow:  '#f0a000',
+};
+
+const canvas = document.getElementById('c');
+const ctx = canvas.getContext('2d');
+const W = 800, H = 450;
+
+const scroll = { stars:0, farMtn:0, midMtn:0, clouds:0, hills:0, river:0, road:0 };
+const speed  = { stars:0, farMtn:0.3, midMtn:0.6, clouds:0.35, hills:1.2, river:1.5, road:2.0 };
+
+let scene = 'menu';
+function setScene(s) {
+  scene = s;
+  document.getElementById('btn-menu').className = s==='menu'?'active':'';
+  document.getElementById('btn-game').className = s==='game'?'active':'';
+}
+
+// ── Sky ───────────────────────────────────────────────────────────────────────
+function drawSky() {
+  const g = ctx.createLinearGradient(0, 0, 0, H * 0.75);
+  g.addColorStop(0, P.skyTop);
+  g.addColorStop(1, P.skyBot);
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, W, H);
+}
+
+// ── Sun ───────────────────────────────────────────────────────────────────────
+const sunX = 660, sunY = 70, sunR = 34;
+function drawSun() {
+  ctx.save();
+  // Outer glow corona
+  const corona = ctx.createRadialGradient(sunX, sunY, sunR * 0.8, sunX, sunY, sunR * 3.2);
+  corona.addColorStop(0, 'rgba(255,220,60,0.35)');
+  corona.addColorStop(0.4, 'rgba(255,180,30,0.12)');
+  corona.addColorStop(1, 'rgba(255,160,0,0)');
+  ctx.fillStyle = corona;
+  ctx.beginPath(); ctx.arc(sunX, sunY, sunR * 3.2, 0, Math.PI * 2); ctx.fill();
+
+  // Sun disk
+  const disk = ctx.createRadialGradient(sunX - sunR*0.3, sunY - sunR*0.3, 2, sunX, sunY, sunR);
+  disk.addColorStop(0, '#fff8a0');
+  disk.addColorStop(0.5, P.sunColor);
+  disk.addColorStop(1, P.sunGlow);
+  ctx.fillStyle = disk;
+  ctx.beginPath(); ctx.arc(sunX, sunY, sunR, 0, Math.PI * 2); ctx.fill();
+  ctx.restore();
+}
+
+// ── Mountains (procedural, precomputed) ──────────────────────────────────────
+function buildMountainCanvas(texW, texH, color, segments, minH, maxH) {
+  const oc = document.createElement('canvas');
+  oc.width = texW; oc.height = texH;
+  const oc2 = oc.getContext('2d');
+  const pts = [];
+  for (let i = 0; i <= segments; i++)
+    pts.push({ x: (i / segments) * texW, y: minH + Math.random() * (maxH - minH) });
+  function peakAt(x) {
+    let lo = pts[0], hi = pts[pts.length-1];
+    for (let i = 0; i < pts.length - 1; i++) {
+      if (pts[i].x <= x && pts[i+1].x >= x) { lo = pts[i]; hi = pts[i+1]; break; }
+    }
+    const t = hi.x === lo.x ? 0 : (x - lo.x) / (hi.x - lo.x);
+    return lo.y + t * (hi.y - lo.y) + (Math.random() * 4 - 2);
+  }
+
+  // Add a haze gradient on top of distant mountains
+  oc2.fillStyle = color;
+  oc2.beginPath(); oc2.moveTo(0, texH);
+  for (let x = 0; x <= texW; x++) oc2.lineTo(x, peakAt(x));
+  oc2.lineTo(texW, texH); oc2.closePath(); oc2.fill();
+
+  // Atmospheric haze overlay for far mountains
+  if (segments >= 35) {
+    const haze = oc2.createLinearGradient(0, 0, 0, texH * 0.5);
+    haze.addColorStop(0, 'rgba(144,216,248,0.45)');
+    haze.addColorStop(1, 'rgba(144,216,248,0)');
+    oc2.fillStyle = haze;
+    oc2.fillRect(0, 0, texW, texH);
+  }
+  return oc;
+}
+
+// Pine tree
+function drawPine(oc2, tx, ty, h, fillColor) {
+  const w = h * 0.65;
+  oc2.fillStyle = fillColor;
+  [[0,0, 0.25,0.55], [0,0.62, 0.42,0.22], [0,0.28, 0.58,0]].forEach(([tipFrac, botFrac, halfW, unused]) => {
+    oc2.beginPath();
+    oc2.moveTo(tx, ty - h + h * tipFrac);
+    oc2.lineTo(tx - w * halfW, ty - h * botFrac);
+    oc2.lineTo(tx + w * halfW, ty - h * botFrac);
+    oc2.closePath(); oc2.fill();
+  });
+}
+
+function buildHillsCanvas(texW, texH) {
+  const oc = document.createElement('canvas');
+  oc.width = texW; oc.height = texH;
+  const oc2 = oc.getContext('2d');
+  const pts = [];
+  for (let i = 0; i <= 20; i++)
+    pts.push({ x: (i / 20) * texW, y: 20 + Math.random() * 50 });
+  function peakAt(x) {
+    let lo = pts[0], hi = pts[pts.length-1];
+    for (let i = 0; i < pts.length - 1; i++) {
+      if (pts[i].x <= x && pts[i+1].x >= x) { lo = pts[i]; hi = pts[i+1]; break; }
+    }
+    const t = hi.x === lo.x ? 0 : (x - lo.x) / (hi.x - lo.x);
+    return lo.y + t * (hi.y - lo.y);
+  }
+  // Bright green hill body with a slightly lighter top strip (lit by sun)
+  oc2.fillStyle = P.hillFill;
+  oc2.beginPath(); oc2.moveTo(0, texH);
+  for (let x = 0; x <= texW; x++) oc2.lineTo(x, peakAt(x));
+  oc2.lineTo(texW, texH); oc2.closePath(); oc2.fill();
+
+  // Sunlit top edge
+  oc2.strokeStyle = 'rgba(120,210,80,0.6)';
+  oc2.lineWidth = 2;
+  oc2.beginPath();
+  for (let x = 0; x <= texW; x++) {
+    x === 0 ? oc2.moveTo(x, peakAt(x)) : oc2.lineTo(x, peakAt(x));
+  }
+  oc2.stroke();
+
+  // Pine trees
+  let tx = 10;
+  while (tx < texW - 10) {
+    const ty = peakAt(tx);
+    const h = 24 + Math.random() * 22;
+    drawPine(oc2, tx, ty, h, P.treeFill);
+    // Sunlit right face
+    drawPine(oc2, tx, ty, h, 'rgba(60,150,40,0.4)');
+    tx += 18 + Math.random() * 32;
+  }
+  return oc;
+}
+
+function buildCloudCanvas(texW, texH) {
+  const oc = document.createElement('canvas');
+  oc.width = texW; oc.height = texH;
+  const oc2 = oc.getContext('2d');
+
+  // Puffy summer clouds — stacks of overlapping circles
+  const clouds = [
+    {cx:110, cy:45, puffs:[{ox:-50,oy:10,r:28},{ox:-20,oy:0,r:36},{ox:20,oy:-5,r:38},{ox:55,oy:5,r:28},{ox:80,oy:12,r:22}]},
+    {cx:420, cy:35, puffs:[{ox:-45,oy:12,r:24},{ox:-15,oy:2,r:30},{ox:22,oy:-3,r:34},{ox:52,oy:8,r:24}]},
+    {cx:780, cy:55, puffs:[{ox:-40,oy:8,r:26},{ox:-10,oy:-2,r:32},{ox:24,oy:-6,r:30},{ox:50,oy:4,r:22}]},
+    {cx:1100, cy:40, puffs:[{ox:-55,oy:12,r:26},{ox:-18,oy:0,r:34},{ox:20,oy:-4,r:36},{ox:54,oy:6,r:26},{ox:82,oy:14,r:20}]},
+    {cx:1420, cy:50, puffs:[{ox:-40,oy:10,r:24},{ox:-10,oy:0,r:30},{ox:22,oy:-2,r:32},{ox:48,oy:6,r:22}]},
+  ];
+
+  clouds.forEach(cloud => {
+    // Shadow underside
+    cloud.puffs.forEach(p => {
+      const g = oc2.createRadialGradient(cloud.cx+p.ox, cloud.cy+p.oy-p.r*0.3, p.r*0.3, cloud.cx+p.ox, cloud.cy+p.oy, p.r);
+      g.addColorStop(0, 'rgba(255,252,240,0.95)');
+      g.addColorStop(0.7, 'rgba(220,235,250,0.85)');
+      g.addColorStop(1, 'rgba(180,200,230,0.4)');
+      oc2.fillStyle = g;
+      oc2.beginPath(); oc2.arc(cloud.cx+p.ox, cloud.cy+p.oy, p.r, 0, Math.PI*2); oc2.fill();
+    });
+  });
+  return oc;
+}
+
+function buildRiverCanvas() {
+  const oc = document.createElement('canvas'); oc.width = 800; oc.height = 60;
+  const oc2 = oc.getContext('2d');
+  // Base water
+  const g = oc2.createLinearGradient(0, 0, 0, 60);
+  g.addColorStop(0, '#30b0e8');
+  g.addColorStop(0.5, P.riverFill);
+  g.addColorStop(1, '#1078a8');
+  oc2.fillStyle = g;
+  oc2.fillRect(0, 0, 800, 60);
+  // Sun glint highlights
+  for (let i = 0; i < 8; i++) {
+    const x = Math.random() * 800;
+    const y = 8 + Math.random() * 30;
+    oc2.fillStyle = P.riverHi + (0.5 + Math.random()*0.35) + ')';
+    oc2.fillRect(x, y, 30 + Math.random()*60, 2);
+  }
+  // Foam at top edge
+  oc2.fillStyle = P.riverFoam + '0.3)';
+  oc2.fillRect(0, 0, 800, 3);
+  return oc;
+}
+
+function buildRoadCanvas() {
+  const oc = document.createElement('canvas'); oc.width = 800; oc.height = 80;
+  const oc2 = oc.getContext('2d');
+  const g = oc2.createLinearGradient(0, 0, 0, 80);
+  g.addColorStop(0, '#b88840');
+  g.addColorStop(1, P.roadFill);
+  oc2.fillStyle = g;
+  oc2.fillRect(0, 0, 800, 80);
+  // Worn tyre tracks
+  oc2.strokeStyle = 'rgba(140,100,50,0.6)';
+  oc2.lineWidth = 3;
+  oc2.setLineDash([32, 24]);
+  oc2.beginPath(); oc2.moveTo(0, 28); oc2.lineTo(800, 28); oc2.stroke();
+  oc2.beginPath(); oc2.moveTo(0, 52); oc2.lineTo(800, 52); oc2.stroke();
+  oc2.setLineDash([]);
+  // Road edges
+  oc2.strokeStyle = 'rgba(200,160,80,0.5)';
+  oc2.lineWidth = 2;
+  oc2.beginPath(); oc2.moveTo(0, 5); oc2.lineTo(800, 5); oc2.stroke();
+  return oc;
+}
+
+// ── Precompute layer textures ─────────────────────────────────────────────────
+const farMtnTex = buildMountainCanvas(1600, 280, '#9ab090', 40, 30, 100);
+const midMtnTex = buildMountainCanvas(1600, 200, '#4a7840', 28, 30, 90);
+const cloudTex  = buildCloudCanvas(1600, 120);
+const hillsTex  = buildHillsCanvas(1600, 180);
+const riverTex  = buildRiverCanvas();
+const roadTex   = buildRoadCanvas();
+
+// ── Tiled layer draw ──────────────────────────────────────────────────────────
+function drawTiled(tex, destY, destH, offset) {
+  const tw = tex.width;
+  const ox = ((offset % tw) + tw) % tw;
+  ctx.drawImage(tex, ox, 0, tw - ox, destH, 0, destY, tw - ox, destH);
+  if (ox > 0) ctx.drawImage(tex, 0, 0, ox, destH, tw - ox, destY, ox, destH);
+}
+
+// ── Fish ──────────────────────────────────────────────────────────────────────
+const RIVER_Y = 310;   // top of river strip
+const RIVER_MID = RIVER_Y + 30;
+
+const fishes = [];
+let nextFishIn = 80; // frames until next fish spawns
+
+function spawnFish() {
+  fishes.push({
+    x: 60 + Math.random() * (W - 120),
+    progress: 0,       // 0 → 1 arc progress
+    speed: 0.016 + Math.random() * 0.012,
+    arcHeight: 55 + Math.random() * 45,
+    size: 10 + Math.random() * 8,
+    hue: Math.random() < 0.5 ? 0 : 1,  // 0=silver, 1=golden
+  });
+}
+
+function drawFish(x, y, size, hue, progress) {
+  ctx.save();
+  // Rotate fish along arc (velocity direction)
+  const angle = Math.PI * (1 - 2 * progress); // 180° down to 0° = arcs over
+  const tiltAngle = -Math.sin(progress * Math.PI) * 0.8 * Math.sign(0.5 - progress);
+  ctx.translate(x, y);
+  ctx.rotate(tiltAngle);
+
+  const bodyColor = hue === 0
+    ? `rgba(200,215,230,0.92)` // silver
+    : `rgba(230,195,80,0.92)`; // golden
+  const finColor = hue === 0
+    ? `rgba(160,180,210,0.7)`
+    : `rgba(200,155,40,0.7)`;
+
+  // Body ellipse
+  ctx.fillStyle = bodyColor;
+  ctx.beginPath();
+  ctx.ellipse(0, 0, size, size * 0.42, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Tail
+  ctx.fillStyle = finColor;
+  ctx.beginPath();
+  ctx.moveTo(-size, 0);
+  ctx.lineTo(-size * 1.6, -size * 0.45);
+  ctx.lineTo(-size * 1.6,  size * 0.45);
+  ctx.closePath(); ctx.fill();
+
+  // Dorsal fin
+  ctx.beginPath();
+  ctx.moveTo(-size * 0.1, -size * 0.42);
+  ctx.lineTo(size * 0.3,  -size * 0.75);
+  ctx.lineTo(size * 0.6,  -size * 0.42);
+  ctx.closePath(); ctx.fill();
+
+  // Shine spot
+  ctx.fillStyle = 'rgba(255,255,255,0.55)';
+  ctx.beginPath();
+  ctx.ellipse(size * 0.2, -size * 0.1, size * 0.22, size * 0.12, -0.4, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Eye
+  ctx.fillStyle = '#1a1a1a';
+  ctx.beginPath(); ctx.arc(size * 0.5, -size * 0.05, size * 0.1, 0, Math.PI * 2); ctx.fill();
+
+  ctx.restore();
+}
+
+function updateAndDrawFish() {
+  // Spawn timer
+  nextFishIn--;
+  if (nextFishIn <= 0) {
+    spawnFish();
+    nextFishIn = 90 + Math.floor(Math.random() * 140);
+  }
+
+  for (let i = fishes.length - 1; i >= 0; i--) {
+    const f = fishes[i];
+    f.progress += f.speed;
+    if (f.progress >= 1) { fishes.splice(i, 1); continue; }
+
+    const arcY = RIVER_MID - Math.sin(f.progress * Math.PI) * f.arcHeight;
+
+    // Splash rings when entering/leaving water
+    if (f.progress < 0.08 || f.progress > 0.92) {
+      const splashR = f.progress < 0.08
+        ? f.progress * 12 * 10
+        : (1 - f.progress) * 12 * 10;
+      ctx.save();
+      ctx.strokeStyle = 'rgba(255,255,255,0.5)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.ellipse(f.x, RIVER_MID, splashR, splashR * 0.35, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    drawFish(f.x, arcY, f.size, f.hue, f.progress);
+  }
+}
+
+// ── Text helpers ──────────────────────────────────────────────────────────────
+function drawGlowText(text, x, y, size) {
+  ctx.save();
+  ctx.font = `${size}px 'Press Start 2P'`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.shadowColor = '#f09000'; ctx.shadowBlur = 20;
+  ctx.fillStyle = P.textAmber;
+  ctx.fillText(text, x, y);
+  ctx.shadowBlur = 0;
+  ctx.strokeStyle = '#906000'; ctx.lineWidth = 2.5;
+  ctx.strokeText(text, x, y);
+  ctx.fillStyle = '#fff8c0';
+  ctx.fillText(text, x, y);
+  ctx.restore();
+}
+
+function drawStartButton(x, y, w, h) {
+  ctx.save();
+  // Drop shadow
+  ctx.fillStyle = 'rgba(0,0,0,0.35)';
+  ctx.fillRect(x+4, y+4, w, h);
+  // Fill
+  ctx.fillStyle = '#0a2060';
+  ctx.fillRect(x, y, w, h);
+  ctx.strokeStyle = '#f0c040'; ctx.lineWidth = 2.5;
+  ctx.strokeRect(x, y, w, h);
+  // Pixel corner dots
+  ctx.fillStyle = '#f0c040';
+  [[x,y],[x+w-5,y],[x,y+h-5],[x+w-5,y+h-5]].forEach(([cx,cy]) => ctx.fillRect(cx,cy,5,5));
+  // Label
+  ctx.font = "14px 'Press Start 2P'";
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.shadowColor = '#f0a000'; ctx.shadowBlur = 8;
+  ctx.fillStyle = '#f0c040';
+  ctx.fillText('START', x + w/2, y + h/2);
+  ctx.restore();
+}
+
+// ── Menu scene ────────────────────────────────────────────────────────────────
+function drawMenuContent() {
+  // Title panel — subtle dark box so text reads against bright sky
+  ctx.save();
+  ctx.fillStyle = 'rgba(0,10,40,0.38)';
+  ctx.fillRect(60, 100, W - 120, 198);
+  ctx.strokeStyle = 'rgba(240,192,64,0.25)';
+  ctx.lineWidth = 1;
+  ctx.strokeRect(60, 100, W - 120, 198);
+  ctx.restore();
+
+  ctx.save();
+  ctx.strokeStyle = 'rgba(240,192,64,0.35)';
+  ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.moveTo(100, 120); ctx.lineTo(W-100, 120); ctx.stroke();
+  ctx.restore();
+
+  drawGlowText('HELLO', W/2, 158, 50);
+  drawGlowText('WORLD', W/2, 215, 50);
+
+  ctx.save();
+  ctx.font = "9px 'Press Start 2P'";
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillStyle = 'rgba(200,230,255,0.75)';
+  ctx.fillText('A PHASER EXPLORATION', W/2, 264);
+  ctx.strokeStyle = 'rgba(240,192,64,0.35)';
+  ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.moveTo(100, 282); ctx.lineTo(W-100, 282); ctx.stroke();
+  ctx.restore();
+
+  drawStartButton(W/2 - 115, 318, 230, 52);
+}
+
+// ── Game scene ────────────────────────────────────────────────────────────────
+function drawGameContent() {
+  ctx.save();
+  ctx.fillStyle = 'rgba(0,10,40,0.28)';
+  ctx.fillRect(30, 148, W - 60, 110);
+  ctx.restore();
+
+  ctx.save();
+  ctx.font = "52px 'Press Start 2P'";
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.shadowColor = '#f09000'; ctx.shadowBlur = 22;
+  ctx.fillStyle = P.textAmber;
+  ctx.fillText('HELLO WORLD', W/2, 200);
+  ctx.shadowBlur = 0;
+  ctx.strokeStyle = '#906000'; ctx.lineWidth = 2.5;
+  ctx.strokeText('HELLO WORLD', W/2, 200);
+  ctx.fillStyle = '#fff8c0';
+  ctx.fillText('HELLO WORLD', W/2, 200);
+  ctx.restore();
+}
+
+// ── Scanlines ─────────────────────────────────────────────────────────────────
+function drawScanlines() {
+  ctx.save();
+  ctx.globalAlpha = 0.035;
+  ctx.fillStyle = '#000';
+  for (let y = 0; y < H; y += 2) ctx.fillRect(0, y, W, 1);
+  ctx.globalAlpha = 1;
+  ctx.restore();
+}
+
+// ── Main loop ─────────────────────────────────────────────────────────────────
+function draw() {
+  Object.keys(speed).forEach(k => scroll[k] += speed[k]);
+
+  ctx.clearRect(0, 0, W, H);
+  drawSky();
+  drawSun();
+  drawTiled(farMtnTex, H - 280, 280, scroll.farMtn);
+  drawTiled(midMtnTex, H - 200, 200, scroll.midMtn);
+  drawTiled(cloudTex,   60,     120, scroll.clouds);
+  drawTiled(hillsTex,  H - 180, 180, scroll.hills);
+  drawTiled(riverTex,  310,      60, scroll.river);
+  updateAndDrawFish();                          // fish leap over river
+  drawTiled(roadTex,   370,      80, scroll.road);
+
+  if (scene === 'menu') drawMenuContent();
+  else drawGameContent();
+
+  drawScanlines();
+  requestAnimationFrame(draw);
+}
+
+draw();
+</script>
+</body>
+</html>
