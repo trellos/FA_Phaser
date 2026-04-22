@@ -5,6 +5,20 @@
 const W = 800, H = 450;
 const RIVER_Y = 310, RIVER_H = 60, RIVER_MID = RIVER_Y + RIVER_H / 2;
 
+const FISH_TYPES = [
+  // shape, body, fin, aspect(y/x), sm(size), arc(height), spd, spin(radians added over jump)
+  { body: 0xa0c890, fin: 0x6a9060, aspect: 0.40, sm: 1.0,  arc: 1.0,  spd: 1.0,  spin: 0   },               // 0 trout
+  { body: 0xee4422, fin: 0xff8844, aspect: 0.68, sm: 1.1,  arc: 1.6,  spd: 0.65, spin: 0.2, spot: 0xffeedd }, // 1 koi
+  { body: 0x3a5c3a, fin: 0x223322, aspect: 0.15, sm: 2.4,  arc: 0.28, spd: 1.5,  spin: 0,   shape: 'eel'   }, // 2 eel
+  { body: 0xf0e040, fin: 0xd0b820, aspect: 0.95, sm: 0.9,  arc: 2.0,  spd: 0.55, spin: 3.5, shape: 'puffer'}, // 3 pufferfish
+  { body: 0x2288ee, fin: 0x1166cc, aspect: 0.22, sm: 1.3,  arc: 0.45, spd: 2.0,  spin: 0,   shape: 'sword' }, // 4 swordfish
+  { body: 0xd0e8f0, fin: 0x90b8d0, aspect: 0.40, sm: 0.45, arc: 1.1,  spd: 1.7,  spin: 0,   shape: 'school'}, // 5 minnow school
+  { body: 0xc8a070, fin: 0x905030, aspect: 0.50, sm: 2.2,  arc: 0.38, spd: 0.6,  spin: 0,   spot: 0xe0c090  }, // 6 carp
+  { body: 0x60a8d0, fin: 0x3880b0, aspect: 0.36, sm: 1.0,  arc: 0.55, spd: 1.4,  spin: 0,   shape: 'flyer' }, // 7 flying fish
+  { body: 0xe87090, fin: 0xb83060, aspect: 0.40, sm: 1.1,  arc: 1.9,  spd: 1.5,  spin: 2.5  },               // 8 salmon
+  { body: 0x182028, fin: 0x080e14, aspect: 0.45, sm: 1.5,  arc: 1.3,  spd: 0.9,  spin: 1.5  },               // 9 shadow
+];
+
 // =============================================================================
 // ParallaxBackground — shared by MainMenuScene and GameScene
 // =============================================================================
@@ -23,8 +37,8 @@ class ParallaxBackground {
     const T = this.scene.textures;
     if (!T.exists('bg_sky'))    this._buildSky();
     if (!T.exists('bg_sun'))    this._buildSun();
-    if (!T.exists('bg_farMtn')) this._buildMountain('bg_farMtn', 1600, 280, '#9ab090', 40, 30, 100, true);
-    if (!T.exists('bg_midMtn')) this._buildMountain('bg_midMtn', 1600, 200, '#4a7840', 28, 30, 90, false);
+    if (!T.exists('bg_farMtn')) this._buildMountain('bg_farMtn', 1600, 360, '#9ab090', 60, 15, 220, true);
+    if (!T.exists('bg_midMtn')) this._buildMountain('bg_midMtn', 1600, 270, '#4a7840', 45, 20, 175, false);
     if (!T.exists('bg_clouds')) this._buildClouds();
     if (!T.exists('bg_hills'))  this._buildHills();
     if (!T.exists('bg_river'))  this._buildRiver();
@@ -257,8 +271,8 @@ class ParallaxBackground {
     s.add.image(660, 70, 'bg_sun').setOrigin(0.5).setDepth(1);
 
     // Scrolling layers
-    this.farMtn = s.add.tileSprite(0, H - 280, W, 280, 'bg_farMtn').setOrigin(0, 0).setDepth(2);
-    this.midMtn = s.add.tileSprite(0, H - 200, W, 200, 'bg_midMtn').setOrigin(0, 0).setDepth(3);
+    this.farMtn = s.add.tileSprite(0, H - 360, W, 360, 'bg_farMtn').setOrigin(0, 0).setDepth(2);
+    this.midMtn = s.add.tileSprite(0, H - 270, W, 270, 'bg_midMtn').setOrigin(0, 0).setDepth(3);
     this.clouds = s.add.tileSprite(0, 60,      W, 120, 'bg_clouds').setOrigin(0, 0).setDepth(4);
     this.hills  = s.add.tileSprite(0, H - 180, W, 180, 'bg_hills' ).setOrigin(0, 0).setDepth(5);
     this.river  = s.add.tileSprite(0, RIVER_Y, W, RIVER_H, 'bg_river').setOrigin(0, 0).setDepth(6);
@@ -283,18 +297,84 @@ class ParallaxBackground {
   // Fish
   // ---------------------------------------------------------------------------
   _initFish() {
-    this.fishes = [];
-    this.nextFishIn = 80 + Math.floor(Math.random() * 60);
+    this.fishes          = [];
+    this.splashes        = [];
+    this.fishSpritePool  = [];
+    this.bigUnlocked     = Array(10).fill(false);
+    this.unlockedTypes   = 1;
+    this.nextFishIn      = 10 + Math.floor(Math.random() * 15);
+    this._buildFishTextures();
+  }
+
+  unlockNextFish() {
+    if (this.unlockedTypes < 10) this.unlockedTypes++;
+  }
+
+  _buildFishTextures() {
+    const TEX_W = 140, TEX_H = 90, BASE = 20;
+    FISH_TYPES.forEach((_, i) => {
+      // Non-eel: one static texture
+      if (FISH_TYPES[i].shape !== 'eel') {
+        const key = `fish_river_${i}`;
+        if (!this.scene.textures.exists(key)) {
+          const g = this.scene.make.graphics({ add: false });
+          const saved = this.fishGfx; this.fishGfx = g;
+          this._drawFish({ type: i, size: BASE, progress: 0.5, spin: 0, big: false }, TEX_W / 2, TEX_H / 2, 0);
+          this.fishGfx = saved;
+          g.generateTexture(key, TEX_W, TEX_H);
+          g.destroy();
+        }
+      } else {
+        // Eel: 8 animation frames
+        for (let f = 0; f < 8; f++) {
+          const key = `fish_river_eel_${f}`;
+          if (!this.scene.textures.exists(key)) {
+            const g = this.scene.make.graphics({ add: false });
+            const saved = this.fishGfx; this.fishGfx = g;
+            this._drawFish({ type: 2, size: BASE, progress: f / 20, spin: 0, big: false }, TEX_W / 2, TEX_H / 2, 0);
+            this.fishGfx = saved;
+            g.generateTexture(key, TEX_W, TEX_H);
+            g.destroy();
+          }
+        }
+      }
+    });
+  }
+
+  _getFishSprite(key) {
+    let s = this.fishSpritePool.pop();
+    if (s) { s.setTexture(key).setVisible(true); }
+    else    { s = this.scene.add.image(0, 0, key).setDepth(8); }
+    return s;
+  }
+
+  _releaseFishSprite(sprite) {
+    if (!sprite) return;
+    sprite.setVisible(false);
+    this.fishSpritePool.push(sprite);
   }
 
   _spawnFish() {
+    const type    = Math.floor(Math.random() * this.unlockedTypes);
+    const ft      = FISH_TYPES[type];
+    const spinDir = Math.random() < 0.5 ? 1 : -1;
+    const big     = this.bigUnlocked[type] && Math.random() < 0.35;
+    const size    = (10 + Math.random() * 8) * ft.sm * (big ? 1.9 : 1);
+    const initKey = ft.shape === 'eel' ? 'fish_river_eel_0' : `fish_river_${type}`;
+    const sprite  = this._getFishSprite(initKey);
+    sprite.setScale(size / 20).setVisible(false); // hidden until first arcY computed
     this.fishes.push({
-      x:         60 + Math.random() * (W - 120),
-      progress:  0,
-      speed:     0.016 + Math.random() * 0.012,
-      arcHeight: 55 + Math.random() * 45,
-      size:      10 + Math.random() * 8,
-      golden:    Math.random() < 0.4,
+      x: 60 + Math.random() * (W - 120),
+      progress:      0,
+      speed:         Math.min((0.016 + Math.random() * 0.012) * ft.spd * (big ? 0.7 : 1), 1 / 30),
+      arcHeight:     (55  + Math.random() * 45) * ft.arc * (big ? 1.3 : 1),
+      size,
+      type,
+      spin:          ft.spin * spinDir,
+      big,
+      sprite,
+      splashedExit:  false,
+      splashedEntry: false,
     });
   }
 
@@ -302,69 +382,296 @@ class ParallaxBackground {
     this.nextFishIn--;
     if (this.nextFishIn <= 0) {
       this._spawnFish();
-      this.nextFishIn = 90 + Math.floor(Math.random() * 140);
+      this.nextFishIn = 25 + Math.floor(Math.random() * 45);
     }
 
+    // Graphics only needed for splashes now
     this.fishGfx.clear();
 
     for (let i = this.fishes.length - 1; i >= 0; i--) {
       const f = this.fishes[i];
       f.progress += f.speed;
-      if (f.progress >= 1) { this.fishes.splice(i, 1); continue; }
 
-      const arcY = RIVER_MID - Math.sin(f.progress * Math.PI) * f.arcHeight;
-      const tilt = -Math.sin(f.progress * Math.PI) * 1.1 * Math.sign(0.5 - f.progress);
-
-      // Splash rings on entry/exit
-      if (f.progress < 0.1 || f.progress > 0.9) {
-        const t = f.progress < 0.1 ? f.progress : 1 - f.progress;
-        const sr = t * 100;
-        this.fishGfx.lineStyle(1.5, 0xffffff, 0.45);
-        this.fishGfx.strokeEllipse(f.x, RIVER_MID, sr * 2, sr * 0.7);
+      if (f.progress >= 1) {
+        this._releaseFishSprite(f.sprite);
+        this.fishes.splice(i, 1);
+        continue;
       }
 
-      this._drawFish(f, f.x, arcY, tilt);
+      const arcY     = RIVER_MID - Math.sin(f.progress * Math.PI) * f.arcHeight;
+      const baseTilt = -Math.sin(f.progress * Math.PI) * 1.1 * Math.sign(0.5 - f.progress);
+      const tilt     = baseTilt + f.spin * f.progress * Math.PI;
+
+      if (!f.splashedExit  && f.progress >= 0.05) { f.splashedExit  = true; this._splash(f.x, f.size, 'exit');  }
+      if (!f.splashedEntry && f.progress >= 0.90) { f.splashedEntry = true; this._splash(f.x, f.size, 'entry'); }
+
+      // Update sprite — eel cycles through 8 animation frames
+      if (FISH_TYPES[f.type].shape === 'eel') {
+        const fi = Math.floor(((f.progress * 5) % 2) * 4) % 8;
+        f.sprite.setTexture(`fish_river_eel_${fi}`);
+      }
+      f.sprite.setVisible(true).setPosition(f.x, arcY).setRotation(tilt);
+    }
+
+    for (let i = this.splashes.length - 1; i >= 0; i--) {
+      const sp = this.splashes[i];
+      sp.t += 0.05;
+      if (sp.t >= 1) { this.splashes.splice(i, 1); continue; }
+      this._drawSplash(sp);
     }
   }
 
-  _drawFish(f, x, y, tilt) {
+  _getAC() {
+    if (!this._ac || this._ac.state === 'closed') {
+      this._ac = new (window.AudioContext || window.webkitAudioContext)();
+    }
+    return this._ac;
+  }
+
+  _playSplashSound(size, splashType) {
+    try {
+      const ac   = this._getAC();
+      const osc  = ac.createOscillator();
+      const gain = ac.createGain();
+      osc.connect(gain);
+      gain.connect(ac.destination);
+
+      const isExit = splashType === 'exit';
+      // bigger fish → lower pitch; exit splash is higher/shorter, entry is lower/thumpier
+      const baseFreq = isExit ? 700 : 320;
+      const freq     = Math.max(80, baseFreq / (size / 14));
+      const vol      = Math.min(0.28, 0.06 + size * 0.008);
+      const dur      = isExit ? 0.09 : 0.18;
+
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, ac.currentTime);
+      osc.frequency.exponentialRampToValueAtTime(freq * 0.28, ac.currentTime + dur);
+      gain.gain.setValueAtTime(vol, ac.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, ac.currentTime + dur);
+      osc.start(ac.currentTime);
+      osc.stop(ac.currentTime + dur);
+    } catch (e) { /* no AudioContext */ }
+  }
+
+  _splash(x, size, splashType) {
+    this._playSplashSound(size, splashType);
+    const n     = Math.max(5, Math.floor(size * 0.9));
+    const speed = 55 + size * 3.5;
+    const drops = Array.from({ length: n }, () => {
+      const a = -Math.PI + Math.random() * Math.PI;
+      const v = speed * (0.55 + Math.random() * 0.9);
+      return { vx: Math.cos(a) * v, vy: Math.sin(a) * v - speed * 0.7, r: 1.2 + Math.random() * (size * 0.1) };
+    });
+    this.splashes.push({ x, t: 0, drops, size });
+  }
+
+  _drawSplash(sp) {
     const g   = this.fishGfx;
-    const s   = f.size;
-    const cos = Math.cos(tilt);
-    const sin = Math.sin(tilt);
+    const inv = 1 - sp.t;
+    const grav = 130;
+
+    g.lineStyle(1.2, 0xffffff, inv * 0.38);
+    g.strokeEllipse(sp.x, RIVER_MID, sp.t * sp.size * 7, sp.t * sp.size * 2.5);
+
+    sp.drops.forEach(d => {
+      const px = sp.x + d.vx * sp.t;
+      const py = RIVER_MID + d.vy * sp.t + grav * sp.t * sp.t;
+      if (py > RIVER_MID + 3) return;
+      g.fillStyle(0xb8e8ff, inv * 0.88);
+      g.fillCircle(px, py, d.r * inv);
+    });
+  }
+
+  _drawFish(f, x, y, tilt) {
+    const g  = this.fishGfx;
+    const ft = FISH_TYPES[f.type] || FISH_TYPES[0];
+    const s  = f.size;
+    switch (ft.shape) {
+      case 'eel':    this._fishEel(g, x, y, tilt, ft, s, f.progress); break;
+      case 'puffer': this._fishPuffer(g, x, y, tilt, ft, s); break;
+      case 'sword':  this._fishSword(g, x, y, tilt, ft, s); break;
+      case 'school': this._fishSchool(g, x, y, tilt, ft, s); break;
+      case 'flyer':  this._fishFlyer(g, x, y, tilt, ft, s); break;
+      default:       this._fishBase(g, x, y, tilt, ft, s); break;
+    }
+  }
+
+  _fishBase(g, x, y, tilt, ft, s) {
+    const asp = ft.aspect || 0.42;
+    const cos = Math.cos(tilt), sin = Math.sin(tilt);
     const rot = (px, py) => ({ x: x + px * cos - py * sin, y: y + px * sin + py * cos });
 
-    const bodyCol  = f.golden ? 0xe8be50 : 0xc8d8e8;
-    const finCol   = f.golden ? 0xc89830 : 0xa0b4d0;
-
-    // Body (rotated ellipse via polygon)
-    g.fillStyle(bodyCol, 0.92);
-    const bodyPts = [];
-    for (let a = 0; a < Math.PI * 2; a += 0.25) {
-      bodyPts.push(rot(Math.cos(a) * s, Math.sin(a) * s * 0.4));
+    g.fillStyle(ft.body, 0.92);
+    const bPts = [];
+    for (let a = 0; a < Math.PI * 2; a += 0.22) {
+      bPts.push(rot(Math.cos(a) * s, Math.sin(a) * s * asp));
     }
-    g.fillPoints(bodyPts, true);
+    g.fillPoints(bPts, true);
 
-    // Tail
-    const [t1, t2, t3] = [rot(-s, 0), rot(-s * 1.6, -s * 0.45), rot(-s * 1.6, s * 0.45)];
-    g.fillStyle(finCol, 0.85);
+    if (ft.spot !== undefined) {
+      g.fillStyle(ft.spot, 0.65);
+      const sp = rot(s * 0.18, -s * asp * 0.15);
+      g.fillCircle(sp.x, sp.y, s * 0.3);
+    }
+
+    const [t1, t2, t3] = [rot(-s, 0), rot(-s * 1.6, -s * asp), rot(-s * 1.6, s * asp)];
+    g.fillStyle(ft.fin, 0.85);
     g.fillTriangle(t1.x, t1.y, t2.x, t2.y, t3.x, t3.y);
 
-    // Dorsal fin
-    const [d1, d2, d3] = [rot(-s * 0.1, -s * 0.42), rot(s * 0.3, -s * 0.75), rot(s * 0.6, -s * 0.42)];
-    g.fillStyle(finCol, 0.75);
+    const [d1, d2, d3] = [rot(-s * 0.1, -s * asp), rot(s * 0.28, -s * asp * 1.9), rot(s * 0.6, -s * asp)];
+    g.fillStyle(ft.fin, 0.7);
     g.fillTriangle(d1.x, d1.y, d2.x, d2.y, d3.x, d3.y);
 
-    // Shine spot
-    g.fillStyle(0xffffff, 0.5);
-    const shinePts = [];
-    for (let a = 0; a < Math.PI * 2; a += 0.35) {
-      shinePts.push(rot(s * 0.2 + Math.cos(a) * s * 0.22, -s * 0.1 + Math.sin(a) * s * 0.12));
+    g.fillStyle(0xffffff, 0.4);
+    const shPts = [];
+    for (let a = 0; a < Math.PI * 2; a += 0.4) {
+      shPts.push(rot(s * 0.18 + Math.cos(a) * s * 0.2, -s * asp * 0.2 + Math.sin(a) * s * asp * 0.32));
     }
-    g.fillPoints(shinePts, true);
+    g.fillPoints(shPts, true);
 
-    // Eye
-    const eye = rot(s * 0.5, -s * 0.05);
+    const eye = rot(s * 0.52, -s * asp * 0.15);
+    g.fillStyle(0x111111, 1);
+    g.fillCircle(eye.x, eye.y, Math.max(1.5, s * 0.1));
+  }
+
+  _fishEel(g, x, y, tilt, ft, s, progress) {
+    const nSeg  = 13;
+    const r0    = s * 0.22;
+    const hLen  = s * 1.85;
+    const phase = progress * Math.PI * 5;
+    const cos = Math.cos(tilt), sin = Math.sin(tilt);
+    const rot = (px, py) => ({ x: x + px * cos - py * sin, y: y + px * sin + py * cos });
+
+    const segs = Array.from({ length: nSeg }, (_, i) => {
+      const t   = i / (nSeg - 1);
+      const lpx = hLen - t * hLen * 2;
+      const lpy = Math.sin(t * Math.PI * 2.6 + phase) * r0 * 2.6 * Math.sin(t * Math.PI * 0.9 + 0.25);
+      const r   = r0 * (1 - t * 0.58);
+      return { w: rot(lpx, lpy), lpy, r, t };
+    });
+
+    // Draw tail → head (head on top)
+    for (let i = nSeg - 1; i >= 0; i--) {
+      const { w, r } = segs[i];
+      g.fillStyle(i % 2 === 0 ? ft.body : ft.fin, 0.9);
+      g.fillCircle(w.x, w.y, r);
+      if (i % 2 === 0) { g.fillStyle(0xffffff, 0.11); g.fillCircle(w.x, w.y, r * 0.5); }
+    }
+
+    // Head
+    const h = segs[0];
+    g.fillStyle(ft.body, 1);
+    g.fillCircle(h.w.x, h.w.y, h.r * 1.38);
+
+    // Yellow reptile eye
+    const eyeX = h.w.x + sin * h.r * 0.58;
+    const eyeY = h.w.y - cos * h.r * 0.58;
+    g.fillStyle(0xddff00, 1);
+    g.fillCircle(eyeX, eyeY, h.r * 0.44);
+    g.fillStyle(0x111111, 1);
+    g.fillCircle(eyeX, eyeY, h.r * 0.24);
+    g.fillStyle(0xffffff, 0.7);
+    g.fillCircle(eyeX - h.r * 0.1, eyeY - h.r * 0.1, h.r * 0.1);
+  }
+
+  _fishPuffer(g, x, y, tilt, ft, s) {
+    const cos = Math.cos(tilt), sin = Math.sin(tilt);
+    const rot = (px, py) => ({ x: x + px * cos - py * sin, y: y + px * sin + py * cos });
+
+    g.fillStyle(ft.body, 0.92);
+    const bPts = [];
+    for (let a = 0; a < Math.PI * 2; a += 0.18) {
+      const r = s * (1 + 0.14 * Math.sin(a * 8));
+      bPts.push(rot(Math.cos(a) * r, Math.sin(a) * r));
+    }
+    g.fillPoints(bPts, true);
+
+    g.lineStyle(1.5, ft.fin, 0.85);
+    for (let i = 0; i < 14; i++) {
+      const a = (i / 14) * Math.PI * 2;
+      const inner = rot(Math.cos(a) * s * 0.88, Math.sin(a) * s * 0.88);
+      const outer = rot(Math.cos(a) * s * 1.38, Math.sin(a) * s * 1.38);
+      g.beginPath(); g.moveTo(inner.x, inner.y); g.lineTo(outer.x, outer.y); g.strokePath();
+    }
+
+    const [t1, t2, t3] = [rot(-s, 0), rot(-s * 1.35, -s * 0.28), rot(-s * 1.35, s * 0.28)];
+    g.fillStyle(ft.fin, 0.8);
+    g.fillTriangle(t1.x, t1.y, t2.x, t2.y, t3.x, t3.y);
+
+    const eye = rot(s * 0.48, -s * 0.14);
+    g.fillStyle(0x111111, 1);
+    g.fillCircle(eye.x, eye.y, s * 0.14);
+    g.fillStyle(0xffffff, 0.6);
+    g.fillCircle(eye.x - s * 0.04, eye.y - s * 0.04, s * 0.05);
+  }
+
+  _fishSword(g, x, y, tilt, ft, s) {
+    const cos = Math.cos(tilt), sin = Math.sin(tilt);
+    const rot = (px, py) => ({ x: x + px * cos - py * sin, y: y + px * sin + py * cos });
+
+    g.fillStyle(ft.body, 0.92);
+    const bPts = [];
+    for (let a = 0; a < Math.PI * 2; a += 0.25) {
+      bPts.push(rot(Math.cos(a) * s, Math.sin(a) * s * 0.24));
+    }
+    g.fillPoints(bPts, true);
+
+    const [b1, b2, b3] = [rot(s, -s * 0.07), rot(s * 2.5, 0), rot(s, s * 0.07)];
+    g.fillStyle(ft.body, 0.82);
+    g.fillTriangle(b1.x, b1.y, b2.x, b2.y, b3.x, b3.y);
+
+    g.fillStyle(ft.fin, 0.8);
+    const dPts = [rot(-s * 0.3, -s * 0.24), rot(0, -s * 1.05), rot(s * 0.5, -s * 0.52), rot(s * 0.5, -s * 0.24)];
+    g.fillPoints(dPts, true);
+
+    const [t1a, t2a, t3a] = [rot(-s * 0.9, 0), rot(-s * 1.7, -s * 0.52), rot(-s * 1.15, -s * 0.05)];
+    const [t1b, t2b, t3b] = [rot(-s * 0.9, 0), rot(-s * 1.7,  s * 0.52), rot(-s * 1.15,  s * 0.05)];
+    g.fillStyle(ft.fin, 0.85);
+    g.fillTriangle(t1a.x, t1a.y, t2a.x, t2a.y, t3a.x, t3a.y);
+    g.fillTriangle(t1b.x, t1b.y, t2b.x, t2b.y, t3b.x, t3b.y);
+
+    const eye = rot(s * 0.55, -s * 0.07);
+    g.fillStyle(0x111111, 1);
+    g.fillCircle(eye.x, eye.y, s * 0.09);
+  }
+
+  _fishSchool(g, x, y, tilt, ft, s) {
+    [[0, 0], [-s * 0.9, -s * 0.55], [s * 0.65, s * 0.5]].forEach(([dx, dy]) => {
+      this._fishBase(g, x + dx, y + dy, tilt, ft, s * (0.85 + Math.random() * 0.25));
+    });
+  }
+
+  _fishFlyer(g, x, y, tilt, ft, s) {
+    const cos = Math.cos(tilt), sin = Math.sin(tilt);
+    const rot = (px, py) => ({ x: x + px * cos - py * sin, y: y + px * sin + py * cos });
+
+    g.fillStyle(ft.body, 0.92);
+    const bPts = [];
+    for (let a = 0; a < Math.PI * 2; a += 0.25) {
+      bPts.push(rot(Math.cos(a) * s, Math.sin(a) * s * 0.35));
+    }
+    g.fillPoints(bPts, true);
+
+    g.fillStyle(ft.fin, 0.48);
+    g.fillPoints([rot(-s * 0.1, -s * 0.35), rot(s * 0.55,  -s * 1.7), rot(s * 0.38, -s * 0.35)], true);
+    g.fillPoints([rot(-s * 0.1,  s * 0.35), rot(s * 0.55,   s * 1.7), rot(s * 0.38,  s * 0.35)], true);
+
+    const [t1, t2, t3] = [rot(-s, 0), rot(-s * 1.55, -s * 0.4), rot(-s * 1.55, s * 0.4)];
+    g.fillStyle(ft.fin, 0.85);
+    g.fillTriangle(t1.x, t1.y, t2.x, t2.y, t3.x, t3.y);
+
+    const [d1, d2, d3] = [rot(-s * 0.1, -s * 0.35), rot(s * 0.25, -s * 0.75), rot(s * 0.55, -s * 0.35)];
+    g.fillStyle(ft.fin, 0.7);
+    g.fillTriangle(d1.x, d1.y, d2.x, d2.y, d3.x, d3.y);
+
+    g.fillStyle(0xffffff, 0.38);
+    const shPts = [];
+    for (let a = 0; a < Math.PI * 2; a += 0.4) {
+      shPts.push(rot(s * 0.16 + Math.cos(a) * s * 0.18, -s * 0.1 + Math.sin(a) * s * 0.11));
+    }
+    g.fillPoints(shPts, true);
+
+    const eye = rot(s * 0.52, -s * 0.07);
     g.fillStyle(0x111111, 1);
     g.fillCircle(eye.x, eye.y, s * 0.1);
   }
@@ -492,12 +799,15 @@ class GameScene extends Phaser.Scene {
     this._buildFireParticleTexture();
     this._buildLetters();
     this._buildFireEmitters();
+    this._buildTrailEmitters();
+    this._buildFishIconTextures();
+    this._buildTable();
     this._setupInput();
 
     // Fade in
     this.cameras.main.fadeIn(400, 0, 0, 0);
 
-    this.fpsText = this.add.text(8, 8, '', {
+    this.fpsText = this.add.text(8, H - 18, '', {
       fontFamily: '"Press Start 2P"',
       fontSize: '8px',
       color: '#ffffff',
@@ -562,6 +872,8 @@ class GameScene extends Phaser.Scene {
 
       letter.baseX = x;
       letter.baseY = BASE_Y;
+      letter.isFlying = false;
+      letter.gone = false;
       this.letters.push(letter);
       x += widths[i] + GAP;
     }
@@ -593,6 +905,25 @@ class GameScene extends Phaser.Scene {
   }
 
   // ---------------------------------------------------------------------------
+  // Trail emitters — one per letter, continuous follow during flight
+  // ---------------------------------------------------------------------------
+  _buildTrailEmitters() {
+    this.trailEmitters = this.letters.map(() =>
+      this.add.particles(0, 0, 'fireParticle', {
+        lifespan:  { min: 200, max: 500 },
+        scale:     { start: 0.7, end: 0 },
+        alpha:     { start: 1,   end: 0 },
+        speed:     { min: 10,  max: 50 },
+        color:     [0xffffff, 0xf0c040, 0xff6000, 0xcc00ff],
+        colorEase: 'quad.out',
+        blendMode: 'ADD',
+        frequency: 20,
+        emitting:  false,
+      }).setDepth(12)
+    );
+  }
+
+  // ---------------------------------------------------------------------------
   // Input
   // ---------------------------------------------------------------------------
   _setupInput() {
@@ -600,16 +931,43 @@ class GameScene extends Phaser.Scene {
     this.letters.forEach((letter, idx) => {
       letter.on('pointerdown', (ptr, lx, ly, event) => {
         event.stopPropagation();
-        this._flyUp(letter);
+        if (letter.gone) return;
+        this._letterSound(idx);
+        this.bg.unlockNextFish();
+        this._explodeUp(letter, idx);
         this._burstFire(idx);
       });
     });
 
-    // Background click → beep + jiggle
-    this.input.on('pointerdown', () => {
+    // Background click — check fish tap first, then beep + jiggle
+    this.input.on('pointerdown', (ptr) => {
+      const hit = this._checkFishHit(ptr.x, ptr.y);
+      if (hit !== -1) { this._catchFish(hit); return; }
       this._beep();
       this._jiggle();
     });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Letter tap sound — short triangle-wave note, pitched by letter index
+  // ---------------------------------------------------------------------------
+  _letterSound(idx) {
+    try {
+      const ac   = new (window.AudioContext || window.webkitAudioContext)();
+      const osc  = ac.createOscillator();
+      const gain = ac.createGain();
+      osc.connect(gain);
+      gain.connect(ac.destination);
+      // C major pentatonic across two octaves, one note per letter
+      const notes = [523, 587, 659, 784, 880, 1047, 1175, 1319, 1568, 1760];
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(notes[idx % notes.length], ac.currentTime);
+      gain.gain.setValueAtTime(0.22, ac.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, ac.currentTime + 0.22);
+      osc.start(ac.currentTime);
+      osc.stop(ac.currentTime + 0.22);
+      osc.onended = () => ac.close();
+    } catch (e) { /* no AudioContext */ }
   }
 
   // ---------------------------------------------------------------------------
@@ -637,6 +995,7 @@ class GameScene extends Phaser.Scene {
   // ---------------------------------------------------------------------------
   _jiggle() {
     this.letters.forEach(letter => {
+      if (letter.gone) return;
       this.tweens.killTweensOf(letter);
       this.tweens.chain({
         targets: letter,
@@ -653,20 +1012,192 @@ class GameScene extends Phaser.Scene {
   }
 
   // ---------------------------------------------------------------------------
-  // Fly-up — clicked letter launches off screen, then resets
+  // Explode up — letter rockets off screen and disappears
   // ---------------------------------------------------------------------------
-  _flyUp(letter) {
+  _explodeUp(letter, idx) {
     this.tweens.killTweensOf(letter);
-    this.tweens.add({
-      targets:  letter,
-      y:        letter.y - 700,
-      alpha:    0,
-      angle:    Phaser.Math.Between(-30, 30),
-      duration: 820,
-      ease:     'Cubic.easeIn',
-      onComplete: () => {
-        letter.setPosition(letter.baseX, letter.baseY).setAlpha(1).setAngle(0);
-      },
+    letter.gone     = true;
+    letter.isFlying = true;
+    letter.disableInteractive();
+    this.trailEmitters[idx].start();
+
+    const drift = Phaser.Math.Between(-60, 60);
+    this.tweens.chain({
+      targets: letter,
+      tweens: [
+        { scaleX: 1.35, scaleY: 1.35, duration: 70, ease: 'Back.easeOut' },
+        {
+          x:        letter.x + drift,
+          y:        -120,
+          scaleX:   0.2,
+          scaleY:   0.2,
+          alpha:    0,
+          angle:    Phaser.Math.Between(-400, 400),
+          duration: 650,
+          ease:     'Cubic.easeIn',
+          onComplete: () => {
+            this.trailEmitters[idx].stop();
+            letter.isFlying = false;
+            letter.setVisible(false).setAlpha(1).setScale(1).setAngle(0)
+                  .setPosition(letter.baseX, letter.baseY);
+            this._checkAllGone();
+          },
+        },
+      ],
+    });
+  }
+
+  _checkAllGone() {
+    if (this.letters.every(l => l.gone)) {
+      this.time.delayedCall(500, () => this._respawn());
+    }
+  }
+
+  _respawn() {
+    this.letters.forEach((letter, idx) => {
+      letter.gone = false;
+      letter.setVisible(true).setAlpha(0).setScale(0);
+      this.time.delayedCall(idx * 70, () => {
+        this.tweens.add({
+          targets:  letter,
+          alpha:    1,
+          scaleX:   1,
+          scaleY:   1,
+          duration: 380,
+          ease:     'Back.easeOut',
+          onComplete: () => letter.setInteractive({ useHandCursor: true }),
+        });
+      });
+    });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Fish hit detection and catch
+  // ---------------------------------------------------------------------------
+  _checkFishHit(px, py) {
+    for (let i = 0; i < this.bg.fishes.length; i++) {
+      const f = this.bg.fishes[i];
+      if (f.progress < 0.06 || f.progress > 0.93) continue;
+      const arcY = RIVER_MID - Math.sin(f.progress * Math.PI) * f.arcHeight;
+      const dx = px - f.x, dy = py - arcY;
+      if (dx * dx + dy * dy < f.size * f.size * 2.5) return i;
+    }
+    return -1;
+  }
+
+  _catchFish(fishIdx) {
+    const f    = this.bg.fishes[fishIdx];
+    const type = f.type;
+    const big  = f.big || false;
+
+    // Splash particle burst at catch point
+    const arcY = RIVER_MID - Math.sin(f.progress * Math.PI) * f.arcHeight;
+    this.fireEmitters[0].explode(24, f.x, arcY);
+
+    this.bg._releaseFishSprite(f.sprite);
+    this.bg.fishes.splice(fishIdx, 1);
+
+    if (big) {
+      this.fishDex.bigCounts[type] = (this.fishDex.bigCounts[type] || 0) + 1;
+      this._updateTableCell(type, true);
+    } else {
+      this.fishDex.counts[type]++;
+      this._updateTableCell(type, false);
+      if (this.fishDex.counts[type] >= 3 && !this.bg.bigUnlocked[type]) {
+        this.bg.bigUnlocked[type] = true;
+        if (!this.fishDex.anyBigUnlocked) {
+          this.fishDex.anyBigUnlocked = true;
+          this._showBigRow();
+        }
+      }
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Fish icon textures (pre-rendered once using the bg drawing code)
+  // ---------------------------------------------------------------------------
+  _buildFishIconTextures() {
+    FISH_TYPES.forEach((_, i) => {
+      const key = `fish_icon_${i}`;
+      if (this.textures.exists(key)) return;
+      const rt  = this.add.renderTexture(0, 0, 38, 28).setVisible(false);
+      const g   = this.make.graphics({ add: false });
+      const saved = this.bg.fishGfx;
+      this.bg.fishGfx = g;
+      this.bg._drawFish({ type: i, size: 9, progress: 0.5, spin: 0 }, 19, 14, 0);
+      this.bg.fishGfx = saved;
+      rt.draw(g);
+      rt.saveTexture(key);
+      rt.destroy();
+      g.destroy();
+    });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Fish dex table
+  // ---------------------------------------------------------------------------
+  _buildTable() {
+    this.fishDex = {
+      counts:        Array(10).fill(0),
+      bigCounts:     Array(10).fill(0),
+      bigUnlocked:   Array(10).fill(false),
+      anyBigUnlocked: false,
+    };
+
+    const CELL_W = 79, CELL_H = 34, TABLE_Y = 0;
+
+    // Row 1 panel
+    this.tablePanel1 = this.add.graphics().setDepth(18);
+    this.tablePanel1.fillStyle(0x000820, 0.62);
+    this.tablePanel1.fillRect(0, TABLE_Y, W, CELL_H + 1);
+    this.tablePanel1.lineStyle(1, 0xffffff, 0.65);
+    this.tablePanel1.strokeRect(0, TABLE_Y, W, CELL_H + 1);
+
+    // Row 2 panel (hidden, reveals below row 1)
+    this.tablePanel2 = this.add.graphics().setDepth(18).setAlpha(0);
+    this.tablePanel2.fillStyle(0x081028, 0.62);
+    this.tablePanel2.fillRect(0, TABLE_Y + CELL_H + 1, W, CELL_H + 1);
+    this.tablePanel2.lineStyle(1, 0xffffff, 0.65);
+    this.tablePanel2.strokeRect(0, TABLE_Y + CELL_H + 1, W, CELL_H + 1);
+
+    const makeCell = (i, rowY, depth, alpha) => {
+      const cx = i * CELL_W + CELL_W / 2;
+      const cy = rowY + CELL_H / 2;
+
+      const border = this.add.graphics().setDepth(depth);
+      border.lineStyle(0.5, 0xffffff, 0.45);
+      border.strokeRect(i * CELL_W, rowY, CELL_W, CELL_H);
+
+      const icon = this.add.image(cx - 6, cy, `fish_icon_${i}`)
+        .setDepth(depth + 1).setAlpha(0).setScale(0.88);
+
+      const txt = this.add.text(cx + 14, cy, '', {
+        fontFamily: '"Press Start 2P"', fontSize: '6px', color: '#f0e080',
+      }).setOrigin(0.5).setDepth(depth + 1).setAlpha(0);
+
+      return { border, icon, txt, cx, cy, alpha };
+    };
+
+    this.tableCells    = Array.from({ length: 10 }, (_, i) => makeCell(i, TABLE_Y + 1,          19, 1));
+    this.tableBigCells = Array.from({ length: 10 }, (_, i) => makeCell(i, TABLE_Y + CELL_H + 2, 19, 0));
+  }
+
+  _updateTableCell(typeIdx, big) {
+    const cells = big ? this.tableBigCells : this.tableCells;
+    const count = big ? this.fishDex.bigCounts[typeIdx] : this.fishDex.counts[typeIdx];
+    const cell  = cells[typeIdx];
+
+    cell.icon.setAlpha(1);
+    cell.txt.setAlpha(1).setText(`×${count}`);
+    if (big) cell.icon.setTint(0xffd700);
+
+    this.tweens.add({ targets: [cell.icon, cell.txt], scaleX: 1.25, scaleY: 1.25, yoyo: true, duration: 90 });
+  }
+
+  _showBigRow() {
+    this.tweens.add({ targets: this.tablePanel2, alpha: 1, duration: 400, ease: 'Sine.easeOut' });
+    this.tableBigCells.forEach(c => {
+      this.tweens.add({ targets: [c.border], alpha: 1, duration: 400 });
     });
   }
 
@@ -675,7 +1206,7 @@ class GameScene extends Phaser.Scene {
   // ---------------------------------------------------------------------------
   _burstFire(excludeIdx) {
     this.letters.forEach((letter, i) => {
-      if (i === excludeIdx) return;
+      if (i === excludeIdx || letter.gone) return;
       this.fireEmitters[i].explode(
         55,
         letter.x + letter.width  / 2,
@@ -687,6 +1218,14 @@ class GameScene extends Phaser.Scene {
   update() {
     this.bg.update();
     this.fpsText.setText(`FPS ${Math.round(this.game.loop.actualFps)}`);
+    this.letters.forEach((letter, idx) => {
+      if (letter.isFlying) {
+        this.trailEmitters[idx].setPosition(
+          letter.x + letter.width  / 2,
+          letter.y + letter.height / 2
+        );
+      }
+    });
   }
 }
 
@@ -701,8 +1240,13 @@ document.fonts.ready.then(() => {
     height:          H,
     backgroundColor: '#1464b4',
     scene:           [MainMenuScene, GameScene],
+    fps: {
+      target:          60,
+      forceSetTimeOut: false,
+      smoothStep:      false,
+    },
     render: {
-      preserveDrawingBuffer: true,
+      antialias: true,
     },
     scale: {
       mode:       Phaser.Scale.FIT,
