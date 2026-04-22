@@ -496,6 +496,13 @@ class GameScene extends Phaser.Scene {
 
     // Fade in
     this.cameras.main.fadeIn(400, 0, 0, 0);
+
+    this.fpsText = this.add.text(8, 8, '', {
+      fontFamily: '"Press Start 2P"',
+      fontSize: '8px',
+      color: '#ffffff',
+      shadow: { color: '#000000', blur: 4, fill: true },
+    }).setDepth(20).setAlpha(0.7);
   }
 
   // ---------------------------------------------------------------------------
@@ -677,7 +684,10 @@ class GameScene extends Phaser.Scene {
     });
   }
 
-  update() { this.bg.update(); }
+  update() {
+    this.bg.update();
+    this.fpsText.setText(`FPS ${Math.round(this.game.loop.actualFps)}`);
+  }
 }
 
 
