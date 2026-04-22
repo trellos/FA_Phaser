@@ -1,0 +1,11 @@
+{
+  "name": "hello-world-phaser",
+  "version": "1.0.0",
+  "scripts": {
+    "serve": "npx serve -p 3000",
+    "screenshot": "node .decode.js"
+  },
+  "engines": {
+    "node": ">=14"
+  }
+}

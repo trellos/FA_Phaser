@@ -99,7 +99,7 @@ class ParallaxBackground {
         if (pts[i].x <= x && pts[i + 1].x >= x) { lo = pts[i]; hi = pts[i + 1]; break; }
       }
       const t = hi.x === lo.x ? 0 : (x - lo.x) / (hi.x - lo.x);
-      return lo.y + t * (hi.y - lo.y) + (Math.random() * 4 - 2);
+      return lo.y + t * (hi.y - lo.y);
     };
 
     ctx.fillStyle = color;
@@ -283,7 +283,7 @@ class ParallaxBackground {
 
     // Scanline overlay — baked into a canvas texture, shown as a static image
     if (!s.textures.exists('bg_scanlines')) {
-      const [sc, sctx] = [document.createElement('canvas'), null];
+      const sc = document.createElement('canvas');
       sc.width = W; sc.height = H;
       const sctx2 = sc.getContext('2d');
       sctx2.fillStyle = 'rgba(0,0,0,0.06)';
@@ -378,8 +378,8 @@ class ParallaxBackground {
     });
   }
 
-  _updateFish() {
-    this.nextFishIn--;
+  _updateFish(dt) {
+    this.nextFishIn -= dt;
     if (this.nextFishIn <= 0) {
       this._spawnFish();
       this.nextFishIn = 25 + Math.floor(Math.random() * 45);
@@ -390,7 +390,7 @@ class ParallaxBackground {
 
     for (let i = this.fishes.length - 1; i >= 0; i--) {
       const f = this.fishes[i];
-      f.progress += f.speed;
+      f.progress += f.speed * dt;
 
       if (f.progress >= 1) {
         this._releaseFishSprite(f.sprite);
@@ -415,7 +415,7 @@ class ParallaxBackground {
 
     for (let i = this.splashes.length - 1; i >= 0; i--) {
       const sp = this.splashes[i];
-      sp.t += 0.05;
+      sp.t += 0.05 * dt;
       if (sp.t >= 1) { this.splashes.splice(i, 1); continue; }
       this._drawSplash(sp);
     }
@@ -636,8 +636,8 @@ class ParallaxBackground {
   }
 
   _fishSchool(g, x, y, tilt, ft, s) {
-    [[0, 0], [-s * 0.9, -s * 0.55], [s * 0.65, s * 0.5]].forEach(([dx, dy]) => {
-      this._fishBase(g, x + dx, y + dy, tilt, ft, s * (0.85 + Math.random() * 0.25));
+    [[0, 0, 1.0], [-s * 0.9, -s * 0.55, 0.88], [s * 0.65, s * 0.5, 0.97]].forEach(([dx, dy, sc]) => {
+      this._fishBase(g, x + dx, y + dy, tilt, ft, s * sc);
     });
   }
 
@@ -679,14 +679,15 @@ class ParallaxBackground {
   // ---------------------------------------------------------------------------
   // Per-frame update
   // ---------------------------------------------------------------------------
-  update() {
-    this.farMtn.tilePositionX += 0.3;
-    this.midMtn.tilePositionX += 0.6;
-    this.clouds.tilePositionX += 0.35;
-    this.hills.tilePositionX  += 1.2;
-    this.river.tilePositionX  += 1.5;
-    this.road.tilePositionX   += 2.0;
-    this._updateFish();
+  update(delta) {
+    const dt = delta / (1000 / 60);
+    this.farMtn.tilePositionX += 0.3  * dt;
+    this.midMtn.tilePositionX += 0.6  * dt;
+    this.clouds.tilePositionX += 0.35 * dt;
+    this.hills.tilePositionX  += 1.2  * dt;
+    this.river.tilePositionX  += 1.5  * dt;
+    this.road.tilePositionX   += 2.0  * dt;
+    this._updateFish(dt);
   }
 }
 
@@ -784,7 +785,7 @@ class MainMenuScene extends Phaser.Scene {
     });
   }
 
-  update() { this.bg.update(); }
+  update(time, delta) { this.bg.update(delta); }
 }
 
 
@@ -948,46 +949,37 @@ class GameScene extends Phaser.Scene {
     });
   }
 
-  // ---------------------------------------------------------------------------
-  // Letter tap sound — short triangle-wave note, pitched by letter index
-  // ---------------------------------------------------------------------------
-  _letterSound(idx) {
+  _getAC() {
+    if (!this._ac || this._ac.state === 'closed') {
+      this._ac = new (window.AudioContext || window.webkitAudioContext)();
+    }
+    return this._ac;
+  }
+
+  _playTone(type, freq, vol, dur) {
     try {
-      const ac   = new (window.AudioContext || window.webkitAudioContext)();
+      const ac   = this._getAC();
       const osc  = ac.createOscillator();
       const gain = ac.createGain();
       osc.connect(gain);
       gain.connect(ac.destination);
-      // C major pentatonic across two octaves, one note per letter
-      const notes = [523, 587, 659, 784, 880, 1047, 1175, 1319, 1568, 1760];
-      osc.type = 'triangle';
-      osc.frequency.setValueAtTime(notes[idx % notes.length], ac.currentTime);
-      gain.gain.setValueAtTime(0.22, ac.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.001, ac.currentTime + 0.22);
+      osc.type = type;
+      osc.frequency.setValueAtTime(freq, ac.currentTime);
+      gain.gain.setValueAtTime(vol, ac.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, ac.currentTime + dur);
       osc.start(ac.currentTime);
-      osc.stop(ac.currentTime + 0.22);
-      osc.onended = () => ac.close();
+      osc.stop(ac.currentTime + dur);
     } catch (e) { /* no AudioContext */ }
   }
 
-  // ---------------------------------------------------------------------------
-  // Beep — Web Audio square wave
-  // ---------------------------------------------------------------------------
+  // C major pentatonic across two octaves, one note per letter
+  _letterSound(idx) {
+    const notes = [523, 587, 659, 784, 880, 1047, 1175, 1319, 1568, 1760];
+    this._playTone('triangle', notes[idx % notes.length], 0.22, 0.22);
+  }
+
   _beep() {
-    try {
-      const ac   = new (window.AudioContext || window.webkitAudioContext)();
-      const osc  = ac.createOscillator();
-      const gain = ac.createGain();
-      osc.connect(gain);
-      gain.connect(ac.destination);
-      osc.type = 'square';
-      osc.frequency.setValueAtTime(440, ac.currentTime);
-      gain.gain.setValueAtTime(0.22, ac.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.001, ac.currentTime + 0.15);
-      osc.start(ac.currentTime);
-      osc.stop(ac.currentTime + 0.15);
-      osc.onended = () => ac.close();
-    } catch (e) { /* browsers without AudioContext */ }
+    this._playTone('square', 440, 0.22, 0.15);
   }
 
   // ---------------------------------------------------------------------------
@@ -1080,7 +1072,7 @@ class GameScene extends Phaser.Scene {
       if (f.progress < 0.06 || f.progress > 0.93) continue;
       const arcY = RIVER_MID - Math.sin(f.progress * Math.PI) * f.arcHeight;
       const dx = px - f.x, dy = py - arcY;
-      if (dx * dx + dy * dy < f.size * f.size * 2.5) return i;
+      if (dx * dx + dy * dy < f.size * f.size * 9) return i;
     }
     return -1;
   }
@@ -1140,7 +1132,6 @@ class GameScene extends Phaser.Scene {
     this.fishDex = {
       counts:        Array(10).fill(0),
       bigCounts:     Array(10).fill(0),
-      bigUnlocked:   Array(10).fill(false),
       anyBigUnlocked: false,
     };
 
@@ -1164,7 +1155,7 @@ class GameScene extends Phaser.Scene {
       const cx = i * CELL_W + CELL_W / 2;
       const cy = rowY + CELL_H / 2;
 
-      const border = this.add.graphics().setDepth(depth);
+      const border = this.add.graphics().setDepth(depth).setAlpha(alpha);
       border.lineStyle(0.5, 0xffffff, 0.45);
       border.strokeRect(i * CELL_W, rowY, CELL_W, CELL_H);
 
@@ -1215,8 +1206,8 @@ class GameScene extends Phaser.Scene {
     });
   }
 
-  update() {
-    this.bg.update();
+  update(time, delta) {
+    this.bg.update(delta);
     this.fpsText.setText(`FPS ${Math.round(this.game.loop.actualFps)}`);
     this.letters.forEach((letter, idx) => {
       if (letter.isFlying) {
