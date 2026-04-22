@@ -1,161 +1,206 @@
-# Hello World Phaser Game — Plan
+# FA_Phaser — Game Documentation
 
-## Context
-Build a Phaser 3 browser game from scratch in an empty `C:\dev\FA_Phaser` directory. No build tooling — just `index.html` + `game.js` with Phaser loaded from CDN. Art style: Shadow of the Beast (Amiga, 1989) — dark, saturated purples and greens with deep parallax layers.
-
----
-
-## Files to Create
-- `C:\dev\FA_Phaser\index.html`
-- `C:\dev\FA_Phaser\game.js`
+> **Keep this file up to date whenever the game changes.** Future AI sessions rely on
+> this document to understand the project without reading all the code.
 
 ---
 
-## index.html
-- Load Phaser 3.90.0 from cdnjs CDN
-- Load Google Fonts "Press Start 2P" (pixel font)
-- Body: `background: #0a0015`, flexbox-centered, overflow hidden
-- `<script src="game.js">` after Phaser script tag
+## Project overview
+
+A Phaser 3 browser game at `C:\dev\FA_Phaser`. No build tooling — just `index.html`
+and `game.js` with Phaser 3.90.0 loaded from cdnjs CDN. Visual style: bright daytime
+(blue sky, golden sun, green hills, blue river) — **not** the dark Shadow of the Beast
+aesthetic described in the original brief.
 
 ---
 
-## game.js — GameScene class structure
+## Files
 
-```
-preload()          — empty (all textures generated procedurally)
-create()
-  createSky()
-  createStarsTexture()
-  createFarMountainsTexture()
-  createMidMountainsTexture()
-  createCloudsTexture()
-  createHillsTexture()       ← includes pine tree silhouettes
-  createRiverTexture()
-  createRoadTexture()
-  createFireParticleTexture()
-  createLetters()
-  createFireEmitters()
-  setupInputHandlers()
-update()           — advance tilePositionX on each layer
-playBeep()
-jiggleAllLetters()
-flyUpLetter(letter)
-burstFireOnOtherLetters(excludeIndex)
-```
+| File | Purpose |
+|------|---------|
+| `index.html` | Loads Phaser CDN, Google Fonts "Press Start 2P", and `game.js` |
+| `game.js` | All game code — constants, classes, boot |
+| `AGENTS.md` | This file |
 
 ---
 
-## Visual Layers (back → front, all procedural)
+## Architecture
 
-| Depth | Layer | Technique | Scroll speed |
-|-------|-------|-----------|-------------|
-| 0 | Sky | Graphics.fillGradientStyle top `#0a0015` → bottom `#2d0e5e` | static |
-| 1 | Stars | ~120 random 1px dots, texture 800×200 | 0.1/frame |
-| 2 | Far mountains | Polygon silhouette, `#150a2e`, texture 1600×280 | 0.3 |
-| 3 | Mid mountains | Polygon silhouette, `#1e0f40`, texture 1600×220 | 0.6 |
-| 4 | Clouds | Overlapping ellipses, `#8b7aad` low alpha, texture 1600×120 | 0.4 |
-| 5 | Hills/trees | Rolling fill `#0d1a0a` + pine triangles, texture 1600×180 | 1.2 |
-| 6 | River | Solid `#0a1e3d` + highlight streaks, texture 800×60 | 1.5 |
-| 7 | Road | Solid `#1a1208` + faint edge lines, texture 800×80 | 2.0 |
-| 10 | HELLO WORLD | Individual Text objects, amber `#f0c040` | — |
-| 11 | Fire particles | ParticleEmitter, ADD blend | — |
+### Constants (top of `game.js`)
 
-**Y layout (450px canvas):**
+- `W = 800, H = 450` — canvas size
+- `RIVER_Y = 310, RIVER_H = 60, RIVER_MID = 340` — river band
+- `FISH_TYPES` — array of 10 fish descriptors (see Fish section)
+
+### Class: `ParallaxBackground`
+
+Shared by both scenes. Constructed with `new ParallaxBackground(scene)`.
+
+Responsibilities:
+- Bakes all background textures once using Canvas 2D API, then reuses them via `scene.textures.addCanvas()`. Texture keys are prefixed `bg_`.
+- Creates scrolling tile sprites for: far mountains, mid mountains, clouds, hills, river, road.
+- Manages all fish: spawning, sprite pool, animation, splash particles, splash sounds.
+- `update()` advances `tilePositionX` on each layer and calls `_updateFish()`.
+
+**Background layers (back → front):**
+
+| Depth | Key | Description | Scroll px/frame |
+|-------|-----|-------------|----------------|
+| 0 | `bg_sky` | Blue gradient (static image) | 0 |
+| 1 | `bg_sun` | Radial-gradient sun disk (static) | 0 |
+| 2 | `bg_farMtn` | Grey-green distant mountains + haze | 0.3 |
+| 3 | `bg_midMtn` | Darker green mid mountains | 0.6 |
+| 4 | `bg_clouds` | White puffy clouds | 0.35 |
+| 5 | `bg_hills` | Green hills + pine tree silhouettes | 1.2 |
+| 6 | `bg_river` | Blue river with glint streaks | 1.5 |
+| 7 | `bg_road` | Sandy road with tyre tracks | 2.0 |
+| 8 | — | `fishGfx` Graphics object (splash particles) | — |
+| 50 | `bg_scanlines` | Subtle CRT scanline overlay | 0 |
+
+### Class: `MainMenuScene` (key: `'MainMenu'`)
+
+Title screen. Shows "HELLO / WORLD" text with a START button. Clicking START fades out
+and starts `GameScene`. Background runs `ParallaxBackground`.
+
+### Class: `GameScene` (key: `'Game'`)
+
+Main gameplay scene.
+
+- `create()` builds: fire particle texture, HELLO WORLD letters, fire emitters, trail
+  emitters, fish icon textures, the dex table, and input handlers.
+- `update()` runs the parallax background, updates the FPS counter, and follows trail
+  emitters to flying letters.
+
+---
+
+## HELLO WORLD letters
+
+- 11 characters, each a separate `Phaser.GameObjects.Text` at depth 10.
+- Font: Press Start 2P, 52 px, amber `#f0c040`.
+- Stored in `this.letters[]`. Space is skipped (no object, but width is counted).
+- Each letter has `.gone` and `.isFlying` flags.
+
+**Click a letter:**
+1. Plays a triangle-wave musical note pitched by letter index (C major pentatonic).
+2. Letter rockets off-screen with a random drift and spin tween.
+3. A rainbow particle trail follows it during flight.
+4. Fire particles burst on all *other* letters.
+5. Unlocks the next fish type (`bg.unlockNextFish()`).
+6. When every letter is gone, all respawn after 500 ms with a staggered `Back.easeOut` pop-in.
+
+**Click the background (non-fish):**
+- Plays a 440 Hz square-wave beep.
+- All letters jiggle (chained angle tween ±5°).
+
+---
+
+## Fish system
+
+### `FISH_TYPES` (10 entries, index 0–9)
+
+Each entry:
 ```
-0–200   Sky/stars
-80–200  Clouds
-170–450 Far mountains
-230–450 Mid mountains
-270–450 Hills/trees
-310–370 River
-370–450 Road
+{ body, fin, aspect, sm, arc, spd, spin, shape?, spot?, stripe? }
 ```
 
-**Texture generation pattern:**
+| Idx | Name | Shape | Notes |
+|-----|------|-------|-------|
+| 0 | Trout | default | Green, basic ellipse |
+| 1 | Koi | default | Red, spots, high arc |
+| 2 | Eel | `'eel'` | Dark green, sinusoidal body, 8 anim frames |
+| 3 | Pufferfish | `'puffer'` | Yellow, round with spines, very high arc |
+| 4 | Swordfish | `'sword'` | Blue, elongated with bill, fast |
+| 5 | Minnow school | `'school'` | Light blue, draws 3 fish at once |
+| 6 | Carp | default | Brown/tan, large, low arc |
+| 7 | Flying fish | `'flyer'` | Blue, wide pectoral fins |
+| 8 | Salmon | default | Pink, high arc, spins |
+| 9 | Shadow | default | Near-black, large |
+
+**Fish descriptor fields:**
+- `body` / `fin` — hex colours
+- `aspect` — body height/width ratio
+- `sm` — size multiplier
+- `arc` — arc height multiplier
+- `spd` — speed multiplier (capped so any jump lasts ≥ 0.5 s)
+- `spin` — total radians of rotation over the jump
+- `shape` — optional special shape renderer
+- `spot` — optional spot colour (drawn on body)
+
+### Spawning & unlock
+
+- Only type 0 is unlocked at start (`unlockedTypes = 1`).
+- Each letter tap calls `unlockNextFish()`, incrementing `unlockedTypes` up to 10.
+- Catch 3 of a normal fish to unlock the "big" variant (35% spawn chance, 1.9× size,
+  0.7× speed, 1.3× arc height).
+- Spawn timer: random 25–45 frames between fish.
+
+### Sprite pool
+
+Fish are rendered as `Image` sprites (not redrawn every frame via Graphics):
+- `_buildFishTextures()` bakes `fish_river_0..9` (140×90) and `fish_river_eel_0..7`
+  (8 frames, 140×90) once using a temporary Graphics redirected via the `fishGfx` swap trick.
+- `_getFishSprite(key)` / `_releaseFishSprite(sprite)` manage a pool array.
+- Per frame: sprite `setPosition` + `setRotation`; eel cycles frames by index derived from `progress`.
+- `fishGfx` Graphics is only used for splash particle drawing.
+
+### Splash sounds
+
+- `_getAC()` — lazily creates/reuses a shared `AudioContext` on `ParallaxBackground`.
+- `_playSplashSound(size, splashType)` — sine wave that pitches down quickly.
+  - Exit (fish leaving water): higher freq, shorter (0.09 s).
+  - Entry (fish landing): lower freq, longer thump (0.18 s).
+  - Bigger fish → lower base pitch.
+
+### Catching fish
+
+Click on a fish while it's in mid-air (progress 0.06–0.93):
+- Fire particle burst at catch position.
+- Sprite released to pool.
+- Normal catch: increments `fishDex.counts[type]`; reaching 3 unlocks big variant.
+- Big catch: increments `fishDex.bigCounts[type]`.
+- Table cell animates (icon + count pulse scale).
+
+---
+
+## Fish Dex table
+
+- Positioned at the **top** of the screen (y = 0), depth 18–19.
+- 10 columns, one per fish type. Each column: 79 × 34 px.
+- Row 1 (always visible): normal catches. White borders.
+- Row 2 (fades in below row 1 when first big catch unlocked): big catches, gold-tinted icons.
+- Icons pre-rendered to `fish_icon_0..9` textures (38×28) via `RenderTexture.saveTexture`.
+
+---
+
+## Particle emitters
+
+- `fireEmitters[i]` — one per letter, explode mode (frequency -1). ADD blend, orange/gold/white colours, upward fan.
+- `trailEmitters[i]` — one per letter, continuous during flight. Rainbow colours, ADD blend, 20 ms frequency.
+- Fire particle texture (`'fireParticle'`) — 16×16 radial gradient circle baked with Graphics.
+
+---
+
+## Phaser config
+
 ```js
-const gfx = this.make.graphics({ x:0, y:0, add:false });
-// ...draw...
-gfx.generateTexture('key', w, h);
-gfx.destroy();
-this.layerName = this.add.tileSprite(x, y, 800, h, 'key').setOrigin(0,0).setDepth(d);
+{
+  type: Phaser.AUTO,
+  width: 800, height: 450,
+  backgroundColor: '#1464b4',
+  scene: [MainMenuScene, GameScene],
+  fps: { target: 60, forceSetTimeOut: false, smoothStep: false },
+  render: { antialias: true },
+  scale: { mode: Phaser.Scale.FIT, autoCenter: Phaser.Scale.CENTER_BOTH },
+}
 ```
 
-**Mountain polygon algorithm** (used for far + mid mountains):
-Generate ~30 control points across texture width with random peak heights, then walk each x-column interpolating between nearest control points + ±2px jitter, build a filled polygon down to texture bottom.
-
-**Pine trees** (hills layer): at the ridge line every ~25–45px, draw 3 stacked triangles (decreasing width upward) in dark green `#081208`.
+Target 60 fps. FPS counter shown at bottom-left (depth 20, alpha 0.7).
 
 ---
 
-## HELLO WORLD Letters
+## Deployment
 
-Each character = separate `Phaser.GameObjects.Text`, individually positioned.
-
-- Font: `"Press Start 2P"`, 52px, color `#f0c040`
-- Shadow: `{ color:'#f0a000', blur:12, fill:true }`
-- Stroke: `#c07000`, thickness 2
-- Centered horizontally, `baseY = 200`
-- Each has `.setInteractive({ useHandCursor: true })`
-- Store in `this.letters[]`; space character skipped as a visible object but width counted in layout
-
----
-
-## Interactions
-
-### Click OUTSIDE text → beep + jiggle
-**Beep** (Web Audio API):
-```js
-const ctx = new AudioContext();
-const osc = ctx.createOscillator();  // type: 'square', freq: 440Hz
-const gain = ctx.createGain();       // 0.3 → exponential ramp to 0.001 over 150ms
-osc.connect(gain); gain.connect(ctx.destination);
-osc.start(); osc.stop(ctx.currentTime + 0.15);
-osc.onended = () => ctx.close();
-```
-
-**Jiggle** (timeline tween):
-```
-angle: 0→5→-5→5→-5→5→0  (80ms per step, Sine easing)
-```
-Kill existing tweens first to avoid stacking.
-
-**Propagation:** Letter `pointerdown` calls `event.stopPropagation()` so scene-level handler doesn't fire when clicking a letter.
-
-### Click ON a letter → fly up + fire explosion
-**Fly up (clicked letter):**
-```js
-tween: { y: letter.y - 700, alpha: 0, angle: ±30deg }
-duration: 800ms, ease: 'Cubic.easeIn'
-onComplete: reset position/alpha/angle (invisible teleport)
-```
-
-**Fire burst (all OTHER letters):**
-- One `ParticleEmitter` per letter (created once in `createFireEmitters()`, `emitting:false`)
-- Particle texture: white radial gradient circle 16×16 (procedural)
-- Config:
-  ```js
-  color: [0xff4500, 0xff8c00, 0xffd700, 0xffffff], colorEase: 'quad.out'
-  lifespan: 900, angle: {min:250, max:290}  // upward fan
-  speed: {min:80, max:220}, scale: {start:0.6, end:0}
-  alpha: {start:1, end:0}, gravityY: -40
-  blendMode: ADD, frequency: -1 (explode mode)
-  ```
-- Trigger: `emitter.explode(50, cx, cy)` at each letter's center
-
----
-
-## Phaser Config
-```js
-{ type: Phaser.AUTO, width: 800, height: 450,
-  backgroundColor: '#0a0015', scene: GameScene,
-  scale: { mode: Phaser.Scale.FIT, autoCenter: Phaser.Scale.CENTER_BOTH } }
-```
-
----
-
-## Verification
-1. Open `index.html` in browser — confirm Phaser 800×450 canvas appears
-2. Watch parallax layers scroll at different speeds (road fastest, stars slowest)
-3. Click background → beep plays + all letters jiggle
-4. Click a letter → it flies up and off screen; remaining letters burst fire particles
-5. Check no console errors; confirm fire uses additive blending (particles glow brighter when overlapping)
+- GitHub repo: push `index.html` + `game.js` to `main`.
+- GitHub Pages serves the site publicly. No build step — files are served as-is.
+- To run locally: use a local HTTP server (e.g. `npx serve .`) — browsers block ES
+  module imports and some AudioContext features on `file://` URLs.
