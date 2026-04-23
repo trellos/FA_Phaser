@@ -42,6 +42,7 @@ class ParallaxBackground {
     if (!T.exists('bg_clouds')) this._buildClouds();
     if (!T.exists('bg_hills'))  this._buildHills();
     if (!T.exists('bg_river'))  this._buildRiver();
+    if (!T.exists('bg_river_glint')) this._buildRiverGlint();
     if (!T.exists('bg_road'))   this._buildRoad();
   }
 
@@ -236,6 +237,17 @@ class ParallaxBackground {
     this.scene.textures.addCanvas('bg_river', c);
   }
 
+  _buildRiverGlint() {
+    const [c, ctx] = this._canvas(800, RIVER_H);
+    ctx.clearRect(0, 0, 800, RIVER_H);
+    for (let i = 0; i < 10; i++) {
+      const alpha = (0.45 + Math.random() * 0.35).toFixed(2);
+      ctx.fillStyle = `rgba(200,240,255,${alpha})`;
+      ctx.fillRect(Math.random() * 800, 6 + Math.random() * 34, 24 + Math.random() * 70, 2);
+    }
+    this.scene.textures.addCanvas('bg_river_glint', c);
+  }
+
   _buildRoad() {
     const [c, ctx] = this._canvas(800, 80);
     const g = ctx.createLinearGradient(0, 0, 0, 80);
@@ -268,15 +280,17 @@ class ParallaxBackground {
 
     // Static backgrounds
     s.add.image(0, 0, 'bg_sky').setOrigin(0, 0).setDepth(0);
-    s.add.image(660, 70, 'bg_sun').setOrigin(0.5).setDepth(1);
+    this.sun = s.add.image(660, 70, 'bg_sun').setOrigin(0.5).setDepth(1);
+    this.sunT = 0.906; // starts near (660, 86), roughly matching the old fixed position
 
     // Scrolling layers
     this.farMtn = s.add.tileSprite(0, H - 360, W, 360, 'bg_farMtn').setOrigin(0, 0).setDepth(2);
     this.midMtn = s.add.tileSprite(0, H - 270, W, 270, 'bg_midMtn').setOrigin(0, 0).setDepth(3);
     this.clouds = s.add.tileSprite(0, 60,      W, 120, 'bg_clouds').setOrigin(0, 0).setDepth(4);
     this.hills  = s.add.tileSprite(0, H - 180, W, 180, 'bg_hills' ).setOrigin(0, 0).setDepth(5);
-    this.river  = s.add.tileSprite(0, RIVER_Y, W, RIVER_H, 'bg_river').setOrigin(0, 0).setDepth(6);
-    this.road   = s.add.tileSprite(0, 370,     W, 80,  'bg_road'  ).setOrigin(0, 0).setDepth(7);
+    this.river      = s.add.tileSprite(0, RIVER_Y, W, RIVER_H, 'bg_river').setOrigin(0, 0).setDepth(6);
+    this.riverGlint = s.add.tileSprite(0, RIVER_Y, W, RIVER_H, 'bg_river_glint').setOrigin(0, 0).setDepth(6.5);
+    this.road       = s.add.tileSprite(0, 370,     W, 80,  'bg_road'  ).setOrigin(0, 0).setDepth(7);
 
     // Fish drawing surface
     this.fishGfx = s.add.graphics().setDepth(8);
@@ -303,7 +317,49 @@ class ParallaxBackground {
     this.bigUnlocked     = Array(10).fill(false);
     this.unlockedTypes   = 1;
     this.nextFishIn      = 10 + Math.floor(Math.random() * 15);
+    this.hitStopUntil    = 0;
     this._buildFishTextures();
+
+    // Birds — occasional ambient flyovers
+    this.birds       = [];
+    this.birdNextIn  = 60 * (5 + Math.random() * 15); // first bird after 5-20 s
+  }
+
+  _spawnBird() {
+    const y     = 35 + Math.random() * 95;
+    const speed = 0.9 + Math.random() * 0.7; // px per 60fps-frame
+    const size  = 3 + Math.random() * 2;
+    const g     = this.scene.add.graphics().setDepth(3.5);
+    this.birds.push({ g, x: -30, y, speed, size, phase: Math.random() * 10 });
+  }
+
+  _updateBirds(dt) {
+    this.birdNextIn -= dt;
+    if (this.birdNextIn <= 0) {
+      this._spawnBird();
+      this.birdNextIn = 60 * (20 + Math.random() * 40); // next in 20-60 s
+    }
+
+    for (let i = this.birds.length - 1; i >= 0; i--) {
+      const b = this.birds[i];
+      b.x += b.speed * dt;
+      if (b.x > W + 30) {
+        b.g.destroy();
+        this.birds.splice(i, 1);
+        continue;
+      }
+      // Flap: angle oscillates between ~-18° and ~-45° from horizontal
+      const flap = Math.sin(performance.now() * 0.012 + b.phase);
+      const wing = 0.5 + flap * 0.28; // 0.22 .. 0.78
+      const s    = b.size;
+      b.g.clear();
+      b.g.lineStyle(1.3, 0x203040, 0.85);
+      b.g.beginPath();
+      b.g.moveTo(b.x - s * 2, b.y + s * wing);
+      b.g.lineTo(b.x,         b.y - s * 0.2);
+      b.g.lineTo(b.x + s * 2, b.y + s * wing);
+      b.g.strokePath();
+    }
   }
 
   unlockNextFish() {
@@ -366,27 +422,31 @@ class ParallaxBackground {
     this.fishes.push({
       x: 60 + Math.random() * (W - 120),
       progress:      0,
-      speed:         Math.min((0.016 + Math.random() * 0.012) * ft.spd * (big ? 0.7 : 1), 1 / 30),
+      speed:         Math.min((0.016 + Math.random() * 0.012) * ft.spd * (big ? 0.7 : 1), 1 / 40),
       arcHeight:     (55  + Math.random() * 45) * ft.arc * (big ? 1.3 : 1),
       size,
       type,
       spin:          ft.spin * spinDir,
       big,
       sprite,
+      phase:         Math.random() * Math.PI * 2,
       splashedExit:  false,
       splashedEntry: false,
     });
   }
 
   _updateFish(dt) {
+    // Graphics only needed for splashes + shadows now — always clear so no smear
+    this.fishGfx.clear();
+
+    // Hit-stop: briefly freeze fish/splash progression after a catch
+    if (performance.now() < this.hitStopUntil) return;
+
     this.nextFishIn -= dt;
     if (this.nextFishIn <= 0) {
       this._spawnFish();
       this.nextFishIn = 25 + Math.floor(Math.random() * 45);
     }
-
-    // Graphics only needed for splashes now
-    this.fishGfx.clear();
 
     for (let i = this.fishes.length - 1; i >= 0; i--) {
       const f = this.fishes[i];
@@ -398,19 +458,38 @@ class ParallaxBackground {
         continue;
       }
 
-      const arcY     = RIVER_MID - Math.sin(f.progress * Math.PI) * f.arcHeight;
-      const baseTilt = -Math.sin(f.progress * Math.PI) * 1.1 * Math.sign(0.5 - f.progress);
+      const arcT     = Math.sin(f.progress * Math.PI);
+      const arcY     = RIVER_MID - arcT * f.arcHeight;
+      const baseTilt = -arcT * 1.1 * Math.sign(0.5 - f.progress);
       const tilt     = baseTilt + f.spin * f.progress * Math.PI;
+
+      // Fish shadow on the water: smaller/fainter the higher the fish is arcing
+      if (f.progress > 0.04 && f.progress < 0.96) {
+        const shadowAlpha = 0.32 * (1 - arcT * 0.7);
+        const shadowRx    = f.size * (1.4 - arcT * 0.4);
+        const shadowRy    = f.size * (0.42 - arcT * 0.18);
+        this.fishGfx.fillStyle(0x000000, shadowAlpha);
+        this.fishGfx.fillEllipse(f.x, RIVER_MID + 3, shadowRx * 2, shadowRy * 2);
+      }
 
       if (!f.splashedExit  && f.progress >= 0.05) { f.splashedExit  = true; this._splash(f.x, f.size, 'exit');  }
       if (!f.splashedEntry && f.progress >= 0.90) { f.splashedEntry = true; this._splash(f.x, f.size, 'entry'); }
 
       // Update sprite — eel cycles through 8 animation frames
-      if (FISH_TYPES[f.type].shape === 'eel') {
+      const isEel = FISH_TYPES[f.type].shape === 'eel';
+      if (isEel) {
         const fi = Math.floor(((f.progress * 5) % 2) * 4) % 8;
         f.sprite.setTexture(`fish_river_eel_${fi}`);
       }
       f.sprite.setVisible(true).setPosition(f.x, arcY).setRotation(tilt);
+
+      // Tail wiggle — subtle scaleX pulse so non-eel fish don't look rigid.
+      // Eel already deforms procedurally via 8-frame cycling, so skip it.
+      if (!isEel) {
+        const baseScale = f.size / 20;
+        const wiggle    = 1 + 0.055 * Math.sin(performance.now() * 0.012 + f.phase);
+        f.sprite.setScale(baseScale * wiggle, baseScale);
+      }
     }
 
     for (let i = this.splashes.length - 1; i >= 0; i--) {
@@ -472,6 +551,14 @@ class ParallaxBackground {
 
     g.lineStyle(1.2, 0xffffff, inv * 0.38);
     g.strokeEllipse(sp.x, RIVER_MID, sp.t * sp.size * 7, sp.t * sp.size * 2.5);
+
+    // Second, larger shockwave ring (delayed phase, lower opacity)
+    const t2 = Math.max(0, sp.t - 0.15);
+    if (t2 > 0) {
+      const inv2 = 1 - t2;
+      g.lineStyle(1, 0xffffff, inv2 * 0.22);
+      g.strokeEllipse(sp.x, RIVER_MID, t2 * sp.size * 11.2, t2 * sp.size * 4);
+    }
 
     sp.drops.forEach(d => {
       const px = sp.x + d.vx * sp.t;
@@ -681,12 +768,21 @@ class ParallaxBackground {
   // ---------------------------------------------------------------------------
   update(delta) {
     const dt = delta / (1000 / 60);
+    // Sun drift — shallow arc across the sky; wraps every ~8 min @60fps
+    this.sunT += dt * 0.00012;
+    if (this.sunT >= 1) this.sunT -= 1;
+    this.sun.x = 80 + this.sunT * (W - 160);
+    this.sun.y = 110 - Math.sin(this.sunT * Math.PI) * 80;
+
     this.farMtn.tilePositionX += 0.3  * dt;
     this.midMtn.tilePositionX += 0.6  * dt;
     this.clouds.tilePositionX += 0.35 * dt;
     this.hills.tilePositionX  += 1.2  * dt;
     this.river.tilePositionX  += 1.5  * dt;
+    this.riverGlint.tilePositionX += 1.72 * dt;
+    this.riverGlint.tilePositionY  = Math.sin(performance.now() * 0.0018) * 1.4;
     this.road.tilePositionX   += 2.0  * dt;
+    this._updateBirds(dt);
     this._updateFish(dt);
   }
 }
@@ -1086,8 +1182,26 @@ class GameScene extends Phaser.Scene {
     const arcY = RIVER_MID - Math.sin(f.progress * Math.PI) * f.arcHeight;
     this.fireEmitters[0].explode(24, f.x, arcY);
 
-    this.bg._releaseFishSprite(f.sprite);
+    // Screen shake — scales with fish size; capped so minnows aren't jarring
+    const shakeMs  = Math.min(280, 70 + f.size * 6);
+    const shakeAmp = 0.002 + Math.min(0.008, f.size * 0.0004);
+    this.cameras.main.shake(shakeMs, shakeAmp);
+
+    // Hit-stop: briefly freeze fish/splash updates for impact weight
+    this.bg.hitStopUntil = performance.now() + 60;
+
+    // Shockwave ring
+    this._shockwave(f.x, arcY);
+
+    // Fish whiteout flash: hold sprite visible, tinted white, then release
+    const sprite = f.sprite;
+    sprite.setTintFill(0xffffff).setAlpha(0.95);
     this.bg.fishes.splice(fishIdx, 1);
+    this.time.delayedCall(70, () => {
+      sprite.clearTint();
+      sprite.setAlpha(1);
+      this.bg._releaseFishSprite(sprite);
+    });
 
     if (big) {
       this.fishDex.bigCounts[type] = (this.fishDex.bigCounts[type] || 0) + 1;
@@ -1103,6 +1217,22 @@ class GameScene extends Phaser.Scene {
         }
       }
     }
+  }
+
+  _shockwave(x, y) {
+    const ring = this.add.graphics().setDepth(9);
+    ring.lineStyle(2.2, 0xffffff, 0.9);
+    ring.strokeCircle(0, 0, 18);
+    ring.setPosition(x, y).setScale(0.2);
+    this.tweens.add({
+      targets:  ring,
+      scaleX:   2.5,
+      scaleY:   2.5,
+      alpha:    0,
+      duration: 260,
+      ease:     'Cubic.easeOut',
+      onComplete: () => ring.destroy(),
+    });
   }
 
   // ---------------------------------------------------------------------------
