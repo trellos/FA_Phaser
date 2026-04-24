@@ -114,24 +114,35 @@ Shared by both scenes. Constructed with `new ParallaxBackground(scene)`.
 
 Responsibilities:
 - Bakes all background textures once using Canvas 2D API, then reuses them via `scene.textures.addCanvas()`. Texture keys are prefixed `bg_`.
-- Creates scrolling tile sprites for: far mountains, mid mountains, clouds, hills, river, road.
-- Manages all fish: spawning, sprite pool, animation, splash particles, splash sounds.
-- `update()` advances `tilePositionX` on each layer and calls `_updateFish()`.
+- Creates scrolling tile sprites for: far mountains, mid mountains, clouds, hills, river + river glint, road.
+- Owns the drifting `this.sun` image (no longer static).
+- Manages all fish: spawning, sprite pool, animation, shadows, splash particles/rings, splash sounds, tail wiggle, hit-stop freeze.
+- Manages ambient birds (`this.birds`) and their next-spawn timer.
+- `update(delta)` advances the sun along its arc, each layer's `tilePositionX`, the glint's `tilePositionY` wobble, then calls `_updateBirds()` and `_updateFish()`.
 
 **Background layers (back → front):**
 
 | Depth | Key | Description | Scroll px/frame |
 |-------|-----|-------------|----------------|
-| 0 | `bg_sky` | Blue gradient (static image) | 0 |
-| 1 | `bg_sun` | Radial-gradient sun disk (static) | 0 |
-| 2 | `bg_farMtn` | Grey-green distant mountains + haze | 0.3 |
-| 3 | `bg_midMtn` | Darker green mid mountains | 0.6 |
-| 4 | `bg_clouds` | White puffy clouds | 0.35 |
-| 5 | `bg_hills` | Green hills + pine tree silhouettes | 1.2 |
-| 6 | `bg_river` | Blue river with glint streaks | 1.5 |
-| 7 | `bg_road` | Sandy road with tyre tracks | 2.0 |
-| 8 | — | `fishGfx` Graphics object (splash particles) | — |
-| 50 | `bg_scanlines` | Subtle CRT scanline overlay | 0 |
+| 0   | `bg_sky` | Blue gradient (static image) | 0 |
+| 1   | `bg_sun` | Radial-gradient sun disk, drifts across sky (`this.sun`, tracked via `this.sunT`) | — |
+| 2   | `bg_farMtn` | Grey-green distant mountains + haze | 0.3 |
+| 3   | `bg_midMtn` | Darker green mid mountains | 0.6 |
+| 3.5 | — | Bird V-silhouettes (one `Graphics` per bird; ~20–60 s between flyovers) | flight tween |
+| 4   | `bg_clouds` | White puffy clouds | 0.35 |
+| 5   | `bg_hills` | Green hills + pine tree silhouettes | 1.2 |
+| 6   | `bg_river` | Blue river with baked glint streaks | 1.5 |
+| 6.5 | `bg_river_glint` | Animated shimmer overlay — scrolls slightly faster than river, wobbles on Y | 1.72 + Y sine |
+| 7   | `bg_road` | Sandy road with tyre tracks | 2.0 |
+| 8   | — | `fishGfx` Graphics object — fish shadows (every frame) + splash particles & rings | — |
+| 9   | — | One-shot shockwave rings spawned on catch (auto-destroyed after 260 ms tween) | — |
+| 50  | `bg_scanlines` | Subtle CRT scanline overlay | 0 |
+
+**Sun drift:** `update()` advances `this.sunT += dt * 0.00012` (wraps 0→1 in ~2.3 min at 60 fps). Position: `x = 80 + sunT*(W-160)`, `y = 110 - sin(sunT*π)*80`. Palette never shifts — stays bright daytime.
+
+**Water shimmer:** `bg_river_glint` is a transparent tilesprite with 10 brighter glint rectangles. Its `tilePositionY` is driven by `sin(performance.now() * 0.0018) * 1.4` for a subtle up/down wobble on top of horizontal scroll.
+
+**Birds:** `_spawnBird()` + `_updateBirds(dt)` manage a small list of `{g, x, y, speed, size, phase}` entries. Each frame the bird's Graphics is cleared and redrawn with a flap angle from `sin(performance.now()*0.012 + phase)`. Birds despawn once `x > W + 30`.
 
 ### Class: `MainMenuScene` (key: `'MainMenu'`)
 
@@ -196,10 +207,14 @@ Each entry:
 - `aspect` — body height/width ratio
 - `sm` — size multiplier
 - `arc` — arc height multiplier
-- `spd` — speed multiplier (capped so any jump lasts ≥ 0.5 s)
+- `spd` — speed multiplier (capped so any jump lasts ≥ 0.66 s — fast fish stay catchable)
 - `spin` — total radians of rotation over the jump
 - `shape` — optional special shape renderer
 - `spot` — optional spot colour (drawn on body)
+
+**Per-fish spawn state** (set in `_spawnFish`, not in `FISH_TYPES`):
+- `phase` — random radians used to desync the tail-wiggle `scaleX` pulse across fish
+- `splashedExit` / `splashedEntry` — once-fired flags for exit/entry splash triggers
 
 ### Spawning & unlock
 
@@ -218,7 +233,15 @@ Fish are rendered as `Image` sprites (not redrawn every frame via Graphics):
   (8 frames, 140×90) once using a temporary Graphics redirected via the `fishGfx` swap trick.
 - `_getFishSprite(key)` / `_releaseFishSprite(sprite)` manage a pool array.
 - Per frame: sprite `setPosition` + `setRotation`; eel cycles frames by index derived from `progress`.
-- `fishGfx` Graphics is only used for splash particle drawing.
+- `fishGfx` Graphics is used for per-frame fish **shadows** (dark ellipse at `RIVER_MID`, shrinks/fades with arc height) and splash rings/droplets.
+- **Tail wiggle:** non-eel fish get a `scaleX = 1 + 0.055 * sin(performance.now()*0.012 + phase)` pulse each frame so they don't look rigid. Eels already deform via 8-frame cycling and are skipped.
+
+### Splash visuals
+
+Each splash pushes a `{x, t, drops, size}` entry onto `this.splashes`. `_drawSplash` renders:
+- A primary white ellipse ring expanding outward from `RIVER_MID` with alpha fading.
+- A **second, larger shockwave ring** at phase `t - 0.15` (radius ~1.6× the primary, ~58% of its alpha).
+- Per-droplet ballistic arc with gravity; droplets clip at `RIVER_MID + 3`.
 
 ### Splash sounds
 
@@ -230,10 +253,14 @@ Fish are rendered as `Image` sprites (not redrawn every frame via Graphics):
 
 ### Catching fish
 
-Click on a fish while it's in mid-air (progress 0.06–0.93):
-- Fire particle burst at catch position.
-- Sprite released to pool.
-- Normal catch: increments `fishDex.counts[type]`; reaching 3 unlocks big variant.
+Click on a fish while it's in mid-air (progress 0.06–0.93). All visual feedback fires from `_catchFish(fishIdx)` in `GameScene`:
+
+- **Fire particle burst** at the catch position (`fireEmitters[0].explode(24, x, y)`).
+- **Screen shake** — `cameras.main.shake(70 + size*6 ms, 0.002 + size*0.0004)`, capped at 280 ms / 0.01 amplitude so minnows feel different from shadows/swordfish.
+- **Hit-stop** — sets `bg.hitStopUntil = performance.now() + 60`. `_updateFish` early-returns (after clearing `fishGfx`) while that timestamp is in the future, freezing all fish/splash progression for ~60 ms.
+- **Shockwave ring** — `_shockwave(x, y)` adds a white `Graphics` circle at depth 9 and tweens scale 0.2→2.5 + alpha 0.9→0 over 260 ms with `Cubic.easeOut`, destroying itself on complete.
+- **Fish whiteout flash** — sprite stays visible with `setTintFill(0xffffff).setAlpha(0.95)` while the fish is already removed from `bg.fishes[]`. A `time.delayedCall(70, …)` then `clearTint()`s, resets alpha, and releases the sprite to the pool.
+- Normal catch: increments `fishDex.counts[type]`; reaching 3 unlocks the big variant.
 - Big catch: increments `fishDex.bigCounts[type]`.
 - Table cell animates (icon + count pulse scale).
 
