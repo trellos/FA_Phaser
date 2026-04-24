@@ -18,9 +18,84 @@ aesthetic described in the original brief.
 
 | File | Purpose |
 |------|---------|
-| `index.html` | Loads Phaser CDN, Google Fonts "Press Start 2P", and `game.js` |
+| `index.html` | Loads Phaser CDN, Google Fonts "Press Start 2P", `crowd.js`, and `game.js` |
+| `crowd.js` | NPC renderer for the far-bank crowd — exposes `window.Crowd` |
+| `crowdSpawner.js` | Far-bank spawner — exposes `window.CrowdSpawner` (class) |
 | `game.js` | All game code — constants, classes, boot |
 | `AGENTS.md` | This file |
+
+**New subsystems go in their own `.js` file** (not piled into `game.js`). Load
+order in `index.html`: Phaser → subsystem files → `game.js`. Each subsystem
+exposes a single global (e.g. `window.Crowd`).
+
+### Crowd (`crowd.js`)
+
+Far-bank NPC art. Detailed retro pixel style, 16×44 canvas per figure, feet-aligned origin. Lakefront vibe — muscle guys in tank tops, bikini girls in jeans, mullets, baseball caps, pigtails.
+
+**`Crowd.bodies`** — 10 entries, each a descriptor:
+```
+{ skin, hair, eye, heightPx,
+  outfit?:    'shirt'    | 'tank'   | 'bikini',
+  hairStyle?: 'standard' | 'mullet' | 'pigtails' | 'cap',
+  build?:     'regular'  | 'muscle',
+  capColor?:  hex string (only when hairStyle === 'cap')
+}
+```
+
+Current lineup: 2 muscle/tank, 2 mullet, 3 bikini (one standard, two pigtails), 2 cap, 1 plain. Heights 34–42 px (applied as a runtime scale; canvas always 16×44).
+
+**Rendering branches** inside `_drawBody`:
+- `tank` — arms drawn in skin instead of shirt; top-corner shoulder cutouts leave straps.
+- `bikini` — torso stays skin, two shirt-coloured triangular cups at y=17–19 with shoulder straps up to y=14 + cleavage/underbust shading. Pants are denim (`#2850a0`/`#183070`) and the belt is omitted. PG-13 silhouette.
+- `muscle` — torso widens from (3,14,10,12) to (2,14,12,12); arms shift outward one pixel.
+- `mullet` — standard hair cap with left/right columns extended down past the neck.
+- `pigtails` — standard cap + two tufts at ear level sticking out sideways.
+- `cap` — baseball cap (crown + darker brim) replaces hair; uses `capColor`.
+
+**`Crowd.shirts`** — 10 entries aligned to `FISH_TYPES` indices: `{ main, shadow }`. Colours derived from each fish's body colour so a salmon-shirt reads salmon. Minnow and shadow are lifted from their fish body colours so they're visible on the bank.
+
+**Poses**: `'neutral'` (arms down) and `'cheer'` (arms raised beside head).
+
+**Baked textures**:
+- `crowd_b{b}_s{s}` and `crowd_b{b}_s{s}_cheer` — 200 total body×shirt×pose sprites.
+- `crowd_drink` — 4×7 px beer can (silver body, red label, darker top/bottom rims).
+
+**API**:
+- `Crowd.buildTextures(scene)` — bakes everything (figures + drink) via `scene.textures.addCanvas`.
+- `Crowd.textureKey(bodyIdx, shirtIdx, pose='neutral')` → texture key string.
+- `Crowd.addSprite(scene, x, y, bodyIdx, shirtIdx)` — Phaser Image with `setOrigin(0.5, 1)` + scale from `heightPx / 40`.
+
+### CrowdSpawner (`crowdSpawner.js`)
+
+Spawns NPCs off-screen right, drifts them left along the far bank at the hills parallax rate, despawns off-screen left. Instantiated in `GameScene.create()` as `this.crowd = new CrowdSpawner(this, this.bg)` and ticked from `GameScene.update()`.
+
+- `TUNING` block at top of file controls bank y, depth, scroll speed, spawn interval, group size, pool cap, cheer parameters, herald parameters, and drink chance. Live-tweak via `game.scene.getScene('Game').crowd.setTuning({...})`.
+- Spawn cadence and group size interpolate between a "low" setting (0 fish unlocked beyond the first) and a "high" setting (all 10 unlocked) via `t = (unlockedTypes - 1) / 9`.
+- Shirt index is uniformly sampled from `[0, unlockedTypes)` so only unlocked fish types show up on shirts.
+- Sprite pool avoids allocation churn; `MAX_ACTIVE_NPCS` caps live NPCs.
+- **Drinks**: at spawn, each NPC has `DRINK_CHANCE` (default 0.10) chance of getting a `crowd_drink` sprite attached as `npc.drink`. Position is recomputed every frame by `_updateDrinkPosition(npc)` so it follows the body through drift and jumps; destroyed on despawn via `_releaseNpc(npc)`.
+- `onFishCaught(x, y, typeIdx)` picks up to `CHEER_MAX_REACTORS` NPCs within `CHEER_RANGE_PX` of catch x (closest first) and triggers a random cheer variant on each:
+  - **raise** — swap to `'cheer'` pose texture; revert after 400–700 ms if the sprite still shows that texture (pool-safe).
+  - **jump** — yoyo tween y up by `CHEER_JUMP_PX`.
+  - **shout** — transient `!` text label above the NPC, rises and fades.
+  - **combo** — raise + jump simultaneously.
+- `_releaseSprite` kills active tweens before pooling the sprite so a despawning jumper doesn't reset the next reuser's y.
+
+### Big-fish herald
+
+Big fish are delayed by `HERALD_LEAD_MS` (1800 ms, const at top of `game.js`) so a herald can telegraph them. `ParallaxBackground._spawnFish` decides type/x/big, and when `big && this.scene.crowd`:
+1. Calls `crowd.onBigFishIncoming(x, typeIdx)` — spawner creates a herald NPC offscreen-right of x wearing the fish's shirt, walking in at `HERALD_WALK_PX_PER_FRAME`. Heralds live in `this.heralds`, not the drifting `active` list.
+2. Schedules `_spawnFishAt(x, type, true)` on a delayed call so the fish actually pushes into the water after the herald has arrived.
+
+On catch:
+- `GameScene._catchFish` passes `big` as the 4th arg to `onFishCaught`.
+- If `big`, the spawner finds the matching herald (shirt === type, within `HERALD_MATCH_RANGE_PX`) and calls `_celebrateHerald`: cheer texture, chained `BIG_CELEBRATE_JUMPS` jumps, a "WOOHOO!" label that scale-pulses in then fades out, then the herald walks off.
+
+On miss (`_updateFish` sees `f.progress >= 1` with `f.big`): spawner's `onBigFishExpired` flips the matching herald to `walking_out` and they exit left.
+
+### Catch sound (`GameScene._catchSound`)
+
+Called from `GameScene._catchFish`. Rising C-E-G-C triangle arpeggio with a high sine sparkle on top. Big-fish catches pitch down to 0.7× for added heft. Uses the scene's own `_getAC()` AudioContext (separate from the one on `ParallaxBackground`).
 
 ---
 
@@ -30,6 +105,7 @@ aesthetic described in the original brief.
 
 - `W = 800, H = 450` — canvas size
 - `RIVER_Y = 310, RIVER_H = 60, RIVER_MID = 340` — river band
+- `HERALD_LEAD_MS = 1800` — big-fish spawn delay so the crowd herald can walk in
 - `FISH_TYPES` — array of 10 fish descriptors (see Fish section)
 
 ### Class: `ParallaxBackground`
@@ -71,16 +147,15 @@ Responsibilities:
 ### Class: `MainMenuScene` (key: `'MainMenu'`)
 
 Title screen. Shows "HELLO / WORLD" text with a START button. Clicking START fades out
-and starts `GameScene`. Background runs `ParallaxBackground`.
+and starts `GameScene`. Background runs `ParallaxBackground`. Also calls `Crowd.buildTextures(this)` so the first gameplay frame doesn't stutter; the crowd itself does not spawn on the title screen.
 
 ### Class: `GameScene` (key: `'Game'`)
 
 Main gameplay scene.
 
-- `create()` builds: fire particle texture, HELLO WORLD letters, fire emitters, trail
-  emitters, fish icon textures, the dex table, and input handlers.
-- `update()` runs the parallax background, updates the FPS counter, and follows trail
-  emitters to flying letters.
+- `create()` builds: parallax background, crowd textures + spawner, fire particle texture, HELLO WORLD letters, fire emitters, trail emitters, fish icon textures, the dex table, and input handlers.
+- `update()` runs the parallax background, ticks the crowd spawner, updates the FPS counter, and follows trail emitters to flying letters.
+- `_catchFish(fishIdx)` plays `_catchSound(big)`, notifies the crowd via `this.crowd.onFishCaught(x, y, type, big)`, then bumps the dex.
 
 ---
 
@@ -148,6 +223,8 @@ Each entry:
 - Catch 3 of a normal fish to unlock the "big" variant (35% spawn chance, 1.9× size,
   0.7× speed, 1.3× arc height).
 - Spawn timer: random 25–45 frames between fish.
+- `_spawnFish()` rolls type/x/big, then either immediately calls `_spawnFishAt(x, type, big)` or — when it's a big fish and the scene has a crowd — notifies the crowd via `onBigFishIncoming(x, type)` and schedules the actual spawn `HERALD_LEAD_MS` later so the herald can walk in first.
+- When a fish expires uncaught (`progress >= 1`) and it was big, `_updateFish` calls `crowd.onBigFishExpired(x, type)` so the herald exits.
 
 ### Sprite pool
 
@@ -227,7 +304,7 @@ Target 60 fps. FPS counter shown at bottom-left (depth 20, alpha 0.7).
 
 ## Deployment
 
-- GitHub repo: push `index.html` + `game.js` to `main`.
+- GitHub repo: push `index.html`, `crowd.js`, `crowdSpawner.js`, and `game.js` to `main`.
 - GitHub Pages serves the site publicly. No build step — files are served as-is.
 - To run locally: use a local HTTP server (e.g. `npx serve .`) — browsers block ES
   module imports and some AudioContext features on `file://` URLs.
