@@ -4,6 +4,7 @@
 
 const W = 800, H = 450;
 const RIVER_Y = 310, RIVER_H = 60, RIVER_MID = RIVER_Y + RIVER_H / 2;
+const HERALD_LEAD_MS = 1800;  // big fish is delayed by this so the herald can walk in first
 
 const FISH_TYPES = [
   // shape, body, fin, aspect(y/x), sm(size), arc(height), spd, spin(radians added over jump)
@@ -355,16 +356,29 @@ class ParallaxBackground {
   }
 
   _spawnFish() {
-    const type    = Math.floor(Math.random() * this.unlockedTypes);
+    const type = Math.floor(Math.random() * this.unlockedTypes);
+    const big  = this.bigUnlocked[type] && Math.random() < 0.35;
+    const x    = 60 + Math.random() * (W - 120);
+
+    // Big fish get telegraphed by a crowd herald; delay the real spawn so the
+    // herald can walk in first.
+    if (big && this.scene.crowd) {
+      this.scene.crowd.onBigFishIncoming(x, type);
+      this.scene.time.delayedCall(HERALD_LEAD_MS, () => this._spawnFishAt(x, type, true));
+      return;
+    }
+    this._spawnFishAt(x, type, big);
+  }
+
+  _spawnFishAt(x, type, big) {
     const ft      = FISH_TYPES[type];
     const spinDir = Math.random() < 0.5 ? 1 : -1;
-    const big     = this.bigUnlocked[type] && Math.random() < 0.35;
     const size    = (10 + Math.random() * 8) * ft.sm * (big ? 1.9 : 1);
     const initKey = ft.shape === 'eel' ? 'fish_river_eel_0' : `fish_river_${type}`;
     const sprite  = this._getFishSprite(initKey);
     sprite.setScale(size / 20).setVisible(false); // hidden until first arcY computed
     this.fishes.push({
-      x: 60 + Math.random() * (W - 120),
+      x,
       progress:      0,
       speed:         Math.min((0.016 + Math.random() * 0.012) * ft.spd * (big ? 0.7 : 1), 1 / 30),
       arcHeight:     (55  + Math.random() * 45) * ft.arc * (big ? 1.3 : 1),
@@ -393,6 +407,7 @@ class ParallaxBackground {
       f.progress += f.speed * dt;
 
       if (f.progress >= 1) {
+        if (f.big && this.scene.crowd) this.scene.crowd.onBigFishExpired(f.x, f.type);
         this._releaseFishSprite(f.sprite);
         this.fishes.splice(i, 1);
         continue;
@@ -700,6 +715,7 @@ class MainMenuScene extends Phaser.Scene {
 
   create() {
     this.bg = new ParallaxBackground(this);
+    Crowd.buildTextures(this);
     this._buildUI();
   }
 
@@ -797,6 +813,8 @@ class GameScene extends Phaser.Scene {
 
   create() {
     this.bg = new ParallaxBackground(this);
+    Crowd.buildTextures(this);
+    this.crowd = new CrowdSpawner(this, this.bg);
     this._buildFireParticleTexture();
     this._buildLetters();
     this._buildFireEmitters();
@@ -982,6 +1000,40 @@ class GameScene extends Phaser.Scene {
     this._playTone('square', 440, 0.22, 0.15);
   }
 
+  // Rising C-E-G-C triangle arpeggio + sine sparkle. Big fish pitches down.
+  _catchSound(big) {
+    try {
+      const ac = this._getAC();
+      const pitch = big ? 0.7 : 1.0;
+      const notes = [523.25, 659.25, 783.99, 1046.50];
+      const step = 0.04;
+      notes.forEach((freq, i) => {
+        const osc = ac.createOscillator();
+        const gain = ac.createGain();
+        osc.connect(gain); gain.connect(ac.destination);
+        osc.type = 'triangle';
+        const t0 = ac.currentTime + i * step;
+        osc.frequency.setValueAtTime(freq * pitch, t0);
+        gain.gain.setValueAtTime(0.0, t0);
+        gain.gain.linearRampToValueAtTime(0.22, t0 + 0.008);
+        gain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.16);
+        osc.start(t0);
+        osc.stop(t0 + 0.2);
+      });
+      const s = ac.createOscillator();
+      const sg = ac.createGain();
+      s.connect(sg); sg.connect(ac.destination);
+      s.type = 'sine';
+      const ts = ac.currentTime + notes.length * step;
+      s.frequency.setValueAtTime(2093 * pitch, ts);
+      sg.gain.setValueAtTime(0, ts);
+      sg.gain.linearRampToValueAtTime(0.14, ts + 0.005);
+      sg.gain.exponentialRampToValueAtTime(0.001, ts + 0.32);
+      s.start(ts);
+      s.stop(ts + 0.36);
+    } catch (e) { /* no AudioContext */ }
+  }
+
   // ---------------------------------------------------------------------------
   // Jiggle — chained angle tween on every letter
   // ---------------------------------------------------------------------------
@@ -1085,6 +1137,9 @@ class GameScene extends Phaser.Scene {
     // Splash particle burst at catch point
     const arcY = RIVER_MID - Math.sin(f.progress * Math.PI) * f.arcHeight;
     this.fireEmitters[0].explode(24, f.x, arcY);
+
+    this._catchSound(big);
+    if (this.crowd) this.crowd.onFishCaught(f.x, arcY, type, big);
 
     this.bg._releaseFishSprite(f.sprite);
     this.bg.fishes.splice(fishIdx, 1);
@@ -1208,6 +1263,7 @@ class GameScene extends Phaser.Scene {
 
   update(time, delta) {
     this.bg.update(delta);
+    this.crowd.update(delta);
     this.fpsText.setText(`FPS ${Math.round(this.game.loop.actualFps)}`);
     this.letters.forEach((letter, idx) => {
       if (letter.isFlying) {
